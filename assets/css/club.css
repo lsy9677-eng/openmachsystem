@@ -228,6 +228,18 @@
     body.club-ui .topbar .brand > div { display: block !important; }
     body.club-ui .topbar #openSocialLoginBtn { width: auto !important; max-width: 94px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; text-align: left; border-radius: 7px !important; }
     body.club-ui .topbar .brand { gap: 7px !important; }
+    /* Keep account actions legible against the light mobile header. */
+    body.club-ui .topbar .role-switch #directHeaderLogoutBtn {
+      background: #fff !important;
+      color: var(--club-ink) !important;
+      border: 1px solid #687573 !important;
+      flex: 0 0 auto !important;
+      max-width: none !important;
+      overflow: visible !important;
+    }
+    body.club-ui .topbar .role-switch #directHeaderLogoutBtn[hidden] { display: none !important; }
+    body.club-ui .topbar .role-switch { flex-wrap: wrap !important; }
+    body.club-ui .topbar .top-actions { max-width: 100%; }
     body.club-ui .mobile-bottom-nav { background: #fffefa !important; border-color: #dce2d3 !important; border-radius: 12px !important; box-shadow: 0 -3px 20px #19312a0a !important; }
     body.club-ui .mobile-bottom-nav > .mobile-nav-button { color: #6b7769 !important; border-radius: 7px !important; background: transparent !important; }
     body.club-ui .mobile-bottom-nav > .mobile-nav-button.active { background: #edf2e4 !important; color: #2c553f !important; }
