@@ -82,6 +82,11 @@ async function teamIdentity(db,read,team,x,uid) {
  return !!linked;
 }
 function ok(data,status=200){return new Response(JSON.stringify(data),{status,headers:{'content-type':'application/json; charset=utf-8','cache-control':'private, no-store','x-content-type-options':'nosniff'}});}
+async function assignmentKey(match) {
+ const sides=[match.teamA,match.teamB].map(t=>[t.registrationId||'',t.ownerUid||'',t.name||t.teamName||'',t.phone||'',t.playerPhones||[],(Array.isArray(t.players)?t.players:[]).map(p=>typeof p==='string'?p:[p?.name||'',p?.phone||'',p?.uid||p?.userUid||p?.memberUid||''])]);
+ const bytes=new Uint8Array(await crypto.subtle.digest('SHA-256',encoder.encode(JSON.stringify(sides))));
+ return Array.from(bytes,n=>n.toString(16).padStart(2,'0')).join('');
+}
 const summary='phase,match_id AS matchId,team_a_id AS teamAId,team_b_id AS teamBId,score_a AS scoreA,score_b AS scoreB,created_at AS createdAt,generation';
 export async function onRequestPost({request,env}) {
  try {
@@ -105,8 +110,8 @@ export async function onRequestPost({request,env}) {
   const div=getDivision(ws,x.divisionId);
   if(x.action==='review'){
    if(!staffCanReview(user,ws,x,env.MATCH_SCORE_ADMIN_UIDS||''))scoreError(403,'이 부서 결과를 확인할 운영 권한이 필요합니다.');
-   const rows=await db.prepare('SELECT '+summary+' FROM player_score_reports WHERE tournament_id=? AND division_id=? ORDER BY created_at DESC LIMIT 150').bind(x.tournamentId,x.divisionId).all();
-   const reports=(rows.results||[]).filter(r=>{try{const m=currentMatch(div,r);return currentGeneration(div,r.phase,m)===r.generation;}catch{return false;}});
+   const rows=await db.prepare('SELECT '+summary+', assignment_key FROM player_score_reports WHERE tournament_id=? AND division_id=? ORDER BY created_at DESC LIMIT 150').bind(x.tournamentId,x.divisionId).all();
+   const reports=(await Promise.all((rows.results||[]).map(async r=>{try{const m=currentMatch(div,r);if(currentGeneration(div,r.phase,m)!==r.generation||await assignmentKey(m)!==r.assignment_key)return null;const {assignment_key,...record}=r;return record;}catch{return null;}}))).filter(Boolean);
    return ok({reports});
   }
   assertOpen(ws,div);
@@ -117,10 +122,10 @@ export async function onRequestPost({request,env}) {
   if(members.every(Boolean))scoreError(409,'양쪽 팀에 연결된 계정은 운영진에게 문의해 주세요.');
   if((await read(pathOf(x.tournamentId)))?.updated!==doc.updated)scoreError(409,'경기 정보가 변경됐습니다. 새로고침 후 다시 시도해 주세요.');
   const generation=currentGeneration(div,x.phase,match);
-  const identity=[x.tournamentId,x.divisionId,x.phase,x.matchId,x.teamAId,x.teamBId,generation];
-  const lookup='tournament_id=? AND division_id=? AND phase=? AND match_id=? AND team_a_id=? AND team_b_id=? AND generation=?';
+  const identity=[x.tournamentId,x.divisionId,x.phase,x.matchId,x.teamAId,x.teamBId,generation,await assignmentKey(match)];
+  const lookup='tournament_id=? AND division_id=? AND phase=? AND match_id=? AND team_a_id=? AND team_b_id=? AND generation=? AND assignment_key=?';
   const created=new Date().toISOString();
-  const inserted=await db.prepare('INSERT INTO player_score_reports (tournament_id,division_id,phase,match_id,team_a_id,team_b_id,generation,submitted_by,score_a,score_b,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING').bind(...identity,uid,x.scoreA,x.scoreB,created).run();
+  const inserted=await db.prepare('INSERT INTO player_score_reports (tournament_id,division_id,phase,match_id,team_a_id,team_b_id,generation,assignment_key,submitted_by,score_a,score_b,created_at) VALUES (?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT DO NOTHING').bind(...identity,uid,x.scoreA,x.scoreB,created).run();
   if(inserted.meta?.changes===1)return ok({queued:true},201);
   const existing=await db.prepare('SELECT score_a,score_b,team_a_id,team_b_id FROM player_score_reports WHERE '+lookup).bind(...identity).first();
   if(sameReport(existing,x))return ok({queued:true,duplicate:true});
