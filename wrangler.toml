@@ -1,0 +1,12 @@
+name = "230match-alert-queue"
+main = "tools/match-private-db/cloud-schedule.js"
+compatibility_date = "2026-10-26"
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["* * * * *"]
+
+[observability]
+enabled = true
+head_sampling_rate = 1
