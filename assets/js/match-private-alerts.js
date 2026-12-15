@@ -91,6 +91,7 @@ function mount(){
   const actions=el('div');actions.className='ma-actions';const device=makeButton('이 기기 알림 켜기'), reload=makeButton('새로고침');
   const copy=makeButton('내 계정 연결 ID 복사');actions.append(device,reload,copy);
   const admin=el('details');admin.hidden=true;const adminTitle=el('summary','대회 알림 운영 설정');const toggle=makeButton('');
+  const metrics=el('div');metrics.className='ma-desc';
   const adminNote=el('p','팀 동료는 본인이 알려준 로그인 계정 ID를 신원 확인 후 등록해야 합니다. 이름이나 전화번호만으로 자동 연결하지 않습니다.');
   adminNote.className='ma-desc';
   const registration=el('input');registration.placeholder='참가 신청 ID';registration.setAttribute('list','matchAlertTeams');
@@ -100,9 +101,9 @@ function mount(){
   const uid=el('input');uid.placeholder='선수가 보내 준 로그인 계정 ID';
   const add=makeButton('현재 부서에 연결'),del=makeButton('현재 부서에서 연결 해제');
   const field=(label,input)=>{const l=el('label',label);l.append(input);return l;};
-  admin.append(adminTitle,toggle,adminNote,field('참가 신청 ID (팀 목록에서 선택 가능)',registration),teamOptions,field('선수 자리',player),field('로그인 계정 ID',uid),add,del);
+  admin.append(adminTitle,toggle,metrics,adminNote,field('참가 신청 ID (팀 목록에서 선택 가능)',registration),teamOptions,field('선수 자리',player),field('로그인 계정 ID',uid),add,del);
   const list=el('div');list.className='ma-list';inner.append(head,status,actions,admin,list);dialog.append(inner);document.body.append(dialog);
-  ui={button:btn,dialog,status,list,device,admin,toggle,teamOptions};
+  ui={button:btn,dialog,status,list,device,admin,toggle,teamOptions,metrics};
   btn.addEventListener('click',()=>{dialog.showModal();void refresh(true);});
   reload.addEventListener('click',()=>void refresh(true));
   copy.addEventListener('click',async()=>{try{if(!currentUid)throw new Error('먼저 로그인해 주세요.');await navigator.clipboard.writeText(currentUid);status.textContent='로그인 계정 ID를 복사했어요.';}catch(error){status.textContent=error.message||'계정 ID를 복사하지 못했습니다.'; }});
@@ -181,6 +182,9 @@ async function refresh(includeStatus){
     ui.list.replaceChildren(...(all[0].items||[]).map(row=>inboxItem(row,rt)));
     ui.admin.hidden=contextFor.canManage!==true;
     if(contextFor.canManage===true&&ui.admin.open)setTeamOptions(ui.teamOptions);
+    const n=contextFor.counts||{};
+    ui.metrics.textContent=`최근 24시간 · 푸시 접수 ${n.fcm_accepted||0}건 · 알림함만 ${n.inbox_only||0}건 · 발송 대기 ${(n.pending||0)+(n.retry||0)+(n.sending||0)}건. 푸시 접수는 기기 도착 확인이 아닙니다.`+
+      (contextFor.unlinked?` 최근 처리에서 계정 미연결 또는 참가 확인 불가로 발송하지 않은 대상 ${contextFor.unlinked}건.`:'');
     ui.toggle.textContent=contextFor.enabled?'이 대회의 자동 알림 끄기':'이 대회의 자동 알림 켜기';
     reflectDevice();
     bindForeground(rt).catch(()=>{});
@@ -188,7 +192,10 @@ async function refresh(includeStatus){
 }
 export function setupMatchAlerts(config){
   hooks=config;
-  if(!isDevelopment)document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentUid)void refresh(false);});
+  if(!isDevelopment){
+    document.addEventListener('visibilitychange',()=>{if(!document.hidden&&currentUid)void refresh(false);});
+    window.addEventListener('hashchange',()=>{if(currentUid)void refresh(true);});
+  }
 }
 export function matchAlertAuthChanged(user){
   if(!hooks||isDevelopment)return;
@@ -198,6 +205,14 @@ export function matchAlertAuthChanged(user){
   if(!user||currentUid!==user.uid){currentUid=user?.uid||'';if(ui){ui.button.hidden=true;ui.dialog.close();ui.list.replaceChildren();}}
   if(user)void refresh(true);
 }
+export async function openMatchAlertCenter(){
+  await refresh(true);
+  if(!available||!ui)return false;
+  if(!ui.dialog.open)ui.dialog.showModal();
+  return true;
+}
+export function matchAlertPrimaryActive(tid){return isTournamentMatchAlertsActive(tid);}
+export function isTournamentMatchAlertsActive(tid){return available&&contextFor?.tid===tid&&contextFor.enabled===true;}
 export function matchAlertSavedTournament(runtime,tid){
   if(isDevelopment||!runtime?.auth?.currentUser||!tid)return;
   if(changedQueued?.tid===tid){changedQueued.retry=true;return;}
