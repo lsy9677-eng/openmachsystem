@@ -38,9 +38,14 @@ export function approvedRegistration(r,tid,did){
 export function staffCanReview(claims,ws,x,uidCsv=''){
  const uid=claims?.sub;if(!uid)return false;
  if(claims.admin===true||claims.role==='admin'||uidCsv.split(',').map(v=>v.trim()).includes(uid))return true;
- return (ws?.operatorAccess?.grants||[]).some(g=>g?.uid===uid&&g.status==='active'&&g.tournamentId===x.tournamentId&&(g.scope==='tournament'||(g.scope==='division'&&g.divisionId===x.divisionId))&&(!g.expiresAt||Date.parse(g.expiresAt)>Date.now()));
+ const local=ws?.multiDivision?.divisions?.find(d=>d.id===x.divisionId)?.snapshot?.operatorAccess?.grants;
+ return [...(ws?.operatorAccess?.grants||[]),...(Array.isArray(local)?local:[])].some(g=>g?.uid===uid&&g.status==='active'&&g.tournamentId===x.tournamentId&&(g.scope==='tournament'||(g.scope==='division'&&g.divisionId===x.divisionId))&&(!g.expiresAt||Date.parse(g.expiresAt)>Date.now()));
 }
 export function sameReport(a,b){return a?.score_a===b.scoreA&&a?.score_b===b.scoreB&&a?.team_a_id===b.teamAId&&a?.team_b_id===b.teamBId;}
+function assignmentSuffix(match){
+ const roster=[match?.teamA,match?.teamB].map(t=>[t?.id||'',t?.registrationId||'',t?.name||t?.teamName||'',(Array.isArray(t?.players)?t.players:[]).map(p=>typeof p==='string'?p:p?.name||'')]);
+ let h=2166136261;for(const ch of JSON.stringify(roster)){h^=ch.codePointAt(0);h=Math.imul(h,16777619);}return (h>>>0).toString(36);
+}
 export function currentGeneration(div,phase,match){
- return str(phase==='prelim'?(match?.startedAt||match?.playingAt||div?.prelim?.generatedAt||''):(div?.drawMeta?.createdAt||div?.draw?.createdAt||match?.startedAt||'')); 
+ return str(phase==='prelim'?(match?.startedAt||match?.playingAt||div?.prelim?.generatedAt||''):[div?.drawMeta?.createdAt||div?.draw?.createdAt,match?.startedAt].filter(Boolean).join('|'))+'|'+assignmentSuffix(match); 
 }
