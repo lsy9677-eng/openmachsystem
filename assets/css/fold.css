@@ -131,7 +131,7 @@ html:root body #view-entry .entry-public-summary{
   gap:6px !important;
   cursor:pointer;
 }
-html:root body #view-entry .entry-public-summary > div{ padding:8px 6px !important; min-height:0 !important; text-align:center; }
+html:root body #view-entry .entry-public-summary > div{ grid-column:auto !important; padding:8px 6px !important; min-height:0 !important; text-align:center; }
 html:root body #view-entry .entry-public-summary span{ font-size:11.5px !important; }
 html:root body #view-entry .entry-public-summary strong{ font-size:17px !important; display:block; }
 html:root body #view-entry .uf-fold:not(.uf-open) > .entry-public-summary::after{
