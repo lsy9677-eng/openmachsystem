@@ -17,9 +17,10 @@ CREATE TABLE IF NOT EXISTS match_alert_inbox (
   id TEXT PRIMARY KEY, uid TEXT NOT NULL, tournament_id TEXT NOT NULL, division_id TEXT NOT NULL,
   kind TEXT NOT NULL CHECK (kind IN ('registration','wait','court','start','finish')),
   title TEXT NOT NULL, body TEXT NOT NULL, created_at INTEGER NOT NULL, read_at INTEGER,
-  send_after INTEGER NOT NULL, push_status TEXT NOT NULL DEFAULT 'pending', push_attempts INTEGER NOT NULL DEFAULT 0
+  send_after INTEGER NOT NULL, lease_until INTEGER, push_status TEXT NOT NULL DEFAULT 'pending', push_attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS match_alert_inbox_user ON match_alert_inbox(uid,created_at DESC);
 CREATE INDEX IF NOT EXISTS match_alert_inbox_unread ON match_alert_inbox(uid,read_at);
 CREATE INDEX IF NOT EXISTS match_alert_inbox_timeline ON match_alert_inbox(tournament_id,created_at DESC);
+CREATE INDEX IF NOT EXISTS match_alert_inbox_lease ON match_alert_inbox(tournament_id,push_status,lease_until);
 CREATE INDEX IF NOT EXISTS match_alert_inbox_delivery ON match_alert_inbox(tournament_id,push_status,send_after);
