@@ -1,5 +1,5 @@
 if(self.location.origin!=='https://tennis230.pages.dev')throw new Error('Service workers disabled outside production');
-const CACHE_NAME = '230match-v510130';
+const CACHE_NAME = '230match-v510131';
 const CORE_ASSETS = [
   './', './index.html', './manifest.json',
   './icon-180.png?v=230match', './icon-192.png?v=230match', './icon-512.png?v=230match'

@@ -63,6 +63,7 @@ test('inbox, read state and device unlink stay bound to the authenticated UID', 
   const { readFileSync }=await import('node:fs');
   const sqlite=new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(new URL('../tools/match-private-db/001-alerts-and-identities.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../tools/match-private-db/003-notification-preferences.sql',import.meta.url),'utf8'));
   const add=sqlite.prepare('INSERT INTO match_alert_inbox(id,uid,tournament_id,division_id,kind,title,body,created_at,send_after) VALUES (?,?,?,?,?,?,?,?,?)');
   add.run('a'.repeat(64),'alice','t','d','wait','My own wait','Court 1',1000,1000);
   add.run('b'.repeat(64),'bob','t','d','start','Another team','Court 2',2000,2000);
@@ -102,6 +103,7 @@ test('bounded outbox drains bulk events across passes and retires unknown expire
   const { generateKeyPairSync }=await import('node:crypto');
   const sqlite=new DatabaseSync(':memory:');
   sqlite.exec(readFileSync(new URL('../tools/match-private-db/001-alerts-and-identities.sql',import.meta.url),'utf8'));
+  sqlite.exec(readFileSync(new URL('../tools/match-private-db/003-notification-preferences.sql',import.meta.url),'utf8'));
   const db={prepare(sql){const statement=sqlite.prepare(sql);return{bind(...args){return {
     all:async()=>({results:statement.all(...args)}),first:async()=>statement.get(...args)||null,run:async()=>{
       const r=statement.run(...args);return{meta:{changes:r.changes}};
@@ -113,6 +115,9 @@ test('bounded outbox drains bulk events across passes and retires unknown expire
   const now=Date.now()-100;
   for(let i=0;i<25;i++){add.run('id'+i,'user'+i,'fixture','d','start','제목','팀 전용 내용',now,now);device.run('token-'+i,'user'+i,now);}
   sqlite.prepare("UPDATE match_alert_inbox SET push_status='sending',lease_until=? WHERE id='id0'").run(now);
+  add.run('muted','no-start','fixture','d','start','시작','푸시 생략',now,now);
+  device.run('token-muted','no-start',now);
+  sqlite.prepare('INSERT INTO match_alert_preferences(uid,mask) VALUES (?,?)').run('no-start',63-16);
   const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
   const env={MATCH_ALERTS_ENABLED:'true',FIREBASE_PROJECT_ID:'test-230match',FIREBASE_CLIENT_EMAIL:'test@example.test',FIREBASE_PRIVATE_KEY:privateKey};
   const pushed=new Set();
@@ -134,4 +139,66 @@ test('bounded outbox drains bulk events across passes and retires unknown expire
   const again=await drainMatchAlerts(env,db,'fixture');
   assert.equal(again.attempts,0);
   assert.equal(pushed.has('token-0'),false);
+  assert.equal(pushed.has('token-muted'),false);
+  assert.equal(sqlite.prepare("SELECT push_status FROM match_alert_inbox WHERE id='muted'").get().push_status,'inbox_only');
+});
+
+test('globally off: own account choices and own-device test work without enabling live alerts',async t=>{
+  const {DatabaseSync}=await import('node:sqlite');
+  const {readFileSync}=await import('node:fs');
+  const {generateKeyPairSync}=await import('node:crypto');
+  const sqlite=new DatabaseSync(':memory:');
+  for(const name of ['001-alerts-and-identities.sql','003-notification-preferences.sql'])
+    sqlite.exec(readFileSync(new URL('../tools/match-private-db/'+name,import.meta.url),'utf8'));
+  const db={prepare(sql){const stm=sqlite.prepare(sql);return{bind(...args){return {
+    all:async()=>({results:stm.all(...args)}),first:async()=>stm.get(...args)||null,
+    run:async()=>({meta:{changes:stm.run(...args).changes}})
+  };}};}};
+  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const env={MATCH_ALERTS_ENABLED:'false',MATCH_ALERTS_VAPID_KEY:'mock-key',MATCH_PRIVATE_DB:db,FIREBASE_PROJECT_ID:'open-match-manager',MATCH_FIREBASE_WEB_API_KEY:'test',MATCH_ALERT_FIREBASE_CLIENT_EMAIL:'test-settings@example.test',FIREBASE_PRIVATE_KEY:privateKey};
+  const aliceToken='alice-own-simulated-device-token'.padEnd(55,'0');
+  const bobToken='bob-own-simulated-device-token'.padEnd(55,'0');
+  const sent=[];
+  t.mock.method(globalThis,'fetch',async(url,options)=>{
+    if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'fake'});
+    if(url.startsWith('https://identitytoolkit.googleapis.com/')){
+      const uid=JSON.parse(options.body).idToken.split('.')[0];
+      return Response.json({users:[{localId:uid}]});
+    }
+    assert.match(url,/^https:\/\/fcm\.googleapis\.com\//);
+    assert.equal(options.redirect,'manual');
+    sent.push(JSON.parse(options.body).message);
+    return Response.json({name:'synthetic-confirmation'});
+  });
+  const call=async(action,body={},uid='alice')=>{
+    const response=await onRequest({request:new Request('https://tennis230.pages.dev/api/match-alerts',{method:'POST',headers:{authorization:'Bearer '+uid+'.test-token-with-enough-length'},body:JSON.stringify({action,...body})}),env});
+    return {status:response.status,...await response.json()};
+  };
+  const first=await call('status');
+  assert.equal(first.liveAlertsEnabled,false);
+  assert.equal(first.enabled,false);
+  assert.equal(first.testAvailable,true);
+  assert.deepEqual(first.preferences,{all:true,registration:true,wait:true,court:true,start:true,finish:true});
+  const preferences={all:false,registration:true,wait:false,court:true,start:true,finish:false};
+  assert.deepEqual((await call('save-preferences',{preferences,uid:'bob'})).preferences,preferences);
+  assert.deepEqual((await call('status')).preferences,preferences);
+  assert.deepEqual((await call('status',{},'bob')).preferences,first.preferences);
+  assert.equal((await call('save-preferences',{preferences:{all:true}})).status,400);
+  assert.equal((await call('enable-device',{token:aliceToken})).ok,true);
+  assert.equal((await call('enable-device',{token:bobToken},'bob')).ok,true);
+  assert.equal((await call('enable-device',{token:bobToken})).status,409);
+  assert.equal((await call('test-device',{token:bobToken})).status,409);
+  assert.equal(sent.length,0);
+  const double=await Promise.all([call('test-device',{token:aliceToken}),call('test-device',{token:aliceToken})]);
+  assert.deepEqual(double.map(x=>x.status).sort(),[200,429]);
+  assert.equal(double.find(x=>x.status===200).accepted,true);
+  assert.equal(sent.length,1);
+  assert.equal(sent[0].token,aliceToken);
+  assert.equal(sent[0].notification,undefined);
+  assert.equal(sent[0].data.kind,'test');
+  assert.match(sent[0].data.tag,/^230match-test-/);
+  assert.equal((await call('configure',{enabled:true})).skipped,true);
+  assert.equal((await call('registration',{registrationId:'fixture'})).skipped,true);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM match_alert_inbox').get().n,0);
+  assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM match_alert_state').get().n,0);
 });

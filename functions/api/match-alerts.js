@@ -1,6 +1,8 @@
 import { getGoogleAccessToken } from '../_lib/common.js';
 import { buildAlertBody, captureMatchAlertState, matchAlertEvents, privateRecipients } from '../_lib/match-alert-model.js';
 
+import { DEFAULT_ALERT_MASK, allowedAlert, maskFromPreferences, preferencesFromMask, qualifyingMaskSQL } from '../_lib/match-alert-preferences.js';
+
 const ALERT_TABLE = 'match_alert_inbox';
 const STORE_OFF = { available:false };
 const REG = 'matchRegistrationsV1';
@@ -15,11 +17,12 @@ const fail=(status,message)=>Object.assign(new Error(message),{status});
 const fp = async value => Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',new TextEncoder().encode(value)))).map(x=>x.toString(16).padStart(2,'0')).join('');
 const organizer = (env,uid) => (env.MATCH_ALERT_OPERATOR_UIDS||'').split(/[\s,]+/).slice(0,ROLE_LIMIT).includes(uid);
 const projectEnvOk = env => env.FIREBASE_PROJECT_ID==='open-match-manager' && Boolean(env.MATCH_FIREBASE_WEB_API_KEY);
+const serviceEmail = env => env.MATCH_ALERT_FIREBASE_CLIENT_EMAIL || env.FIREBASE_CLIENT_EMAIL;
 let tokenHit;
 async function oauth(env, now = Date.now()){
-  const key = env.FIREBASE_CLIENT_EMAIL;
+  const key = serviceEmail(env);
   if (tokenHit?.key===key && now < tokenHit.until) return tokenHit.promise;
-  const entry = { key, until: now+45*60_000, promise:getGoogleAccessToken(env) };
+  const entry = { key, until: now+45*60_000, promise:getGoogleAccessToken({...env,FIREBASE_CLIENT_EMAIL:key}) };
   tokenHit=entry;
   try{return await entry.promise}catch(error){if(tokenHit===entry)tokenHit=null;throw error}
 }
@@ -77,8 +80,10 @@ async function decode(env,token,tid,manifest){
   return JSON.parse(await new Blob(out).text());
 }
 function inboxRow(db,row){
-  return get(db,'INSERT OR IGNORE INTO '+ALERT_TABLE+' (id,uid,tournament_id,division_id,kind,title,body,created_at,send_after) VALUES (?,?,?,?,?,?,?,?,?)',
-    row.id,row.uid,row.tid,row.div,row.kind,row.title,row.body,row.at,row.at);
+  const mask=qualifyingMaskSQL('?');
+  return get(db,'INSERT OR IGNORE INTO '+ALERT_TABLE+` (id,uid,tournament_id,division_id,kind,title,body,created_at,send_after)
+    SELECT ?,?,?,?,?,?,?,?,? WHERE (COALESCE((SELECT mask FROM match_alert_preferences WHERE uid=?),63) & ${mask}) = ${mask}`,
+    row.id,row.uid,row.tid,row.div,row.kind,row.title,row.body,row.at,row.at,row.uid,row.kind,row.kind);
 }
 async function recipientRows(env,token,db,tid,rows){
   const ids=[...new Set(rows.flatMap(x=>x.registrations))].filter(validIdFixed);
@@ -138,8 +143,8 @@ async function receiveRegistration(env,db,uid,id) {
     id:await fp(JSON.stringify(['registration',row.tournamentId,row.divisionId,id,r])),uid:r,tid:row.tournamentId,div:row.divisionId,
     kind:'registration',title:'접수 완료',body:buildAlertBody(row.tournamentName,{kind:'registration',divisionName:row.tournamentDivision}),at:now
   })));
-  if(writes.length)await db.batch(writes);
-  return { recorded:writes.length>0, tid:row.tournamentId };
+  const queued=writes.length ? await db.batch(writes) : [];
+  return { recorded:queued.some(r=>r.meta?.changes), tid:row.tournamentId };
 }
 async function syncTournament(env,db,uid,tid,{setting,div}={}) {
   if(!validId(tid))throw fail(400,'대회를 선택해 주세요.');
@@ -184,13 +189,17 @@ async function syncTournament(env,db,uid,tid,{setting,div}={}) {
   const writes=[];
   for(let i=0;i<rows.length;i+=10){
     const part=rows.slice(i,i+10), values=part.map(()=>'(?,?,?,?,?,?,?,?,?)').join(',');
-    writes.push(get(db,'INSERT OR IGNORE INTO '+ALERT_TABLE+' (id,uid,tournament_id,division_id,kind,title,body,created_at,send_after) SELECT column1,column2,column3,column4,column5,column6,column7,column8,column9 FROM (VALUES '+values+') WHERE EXISTS(SELECT 1 FROM match_alert_state WHERE tournament_id=? AND enabled=1 AND revision=?)',
+    const mask=qualifyingMaskSQL('column5');
+    writes.push(get(db,'INSERT OR IGNORE INTO '+ALERT_TABLE+` (id,uid,tournament_id,division_id,kind,title,body,created_at,send_after)
+      SELECT column1,column2,column3,column4,column5,column6,column7,column8,column9 FROM (VALUES ${values})
+      WHERE EXISTS(SELECT 1 FROM match_alert_state WHERE tournament_id=? AND enabled=1 AND revision=?)
+      AND (COALESCE((SELECT mask FROM match_alert_preferences WHERE uid=column2),63) & ${mask}) = ${mask}`,
     ...part.flatMap(r=>[r.id,r.uid,tid,r.div,r.kind,r.title,r.body,at,at]),tid,old.revision));
   }
   writes.push(get(db,'UPDATE match_alert_state SET revision=?,snapshot=?,last_unlinked=? WHERE tournament_id=? AND enabled=1 AND revision=?',manifest.revision,compact,unlinked,tid,old.revision));
   const res=await db.batch(writes);
   if(!res.at(-1)?.meta?.changes)throw fail(409,'다른 운영 기기에서 먼저 알림을 기록했습니다.');
-  return {enabled:true,recorded:rows.length,unlinked,dispatch:true};
+  return {enabled:true,recorded:res.slice(0,-1).reduce((n,r)=>n+Number(r.meta?.changes||0),0),unlinked,dispatch:true};
 }
 // One bounded drain per match action; the optional scheduled worker continues the same outbox.
 export async function drainMatchAlerts(env,db,tid,{limit=16,tokenBudget=24}={}) {
@@ -205,10 +214,16 @@ export async function drainMatchAlerts(env,db,tid,{limit=16,tokenBudget=24}={}) 
     get(db,"UPDATE "+ALERT_TABLE+" SET push_status='delivery_uncertain', lease_until=NULL WHERE tournament_id=? AND push_status='sending' AND lease_until<=?",tid,now),
     get(db,"UPDATE "+ALERT_TABLE+" SET push_status='inbox_only' WHERE tournament_id=? AND push_status IN ('pending','retry') AND created_at<=?",tid,now-age)
   ]);
-  const {results}=await get(db,'SELECT id,uid,division_id,created_at,push_attempts FROM '+ALERT_TABLE+" WHERE tournament_id=? AND push_status IN ('pending','retry') AND send_after<=? ORDER BY CASE WHEN kind IN ('start','court') THEN 0 ELSE 1 END, created_at DESC LIMIT ?",tid,now,page).all();
+  const {results}=await get(db,'SELECT id,uid,division_id,kind,created_at,push_attempts FROM '+ALERT_TABLE+" WHERE tournament_id=? AND push_status IN ('pending','retry') AND send_after<=? ORDER BY CASE WHEN kind IN ('start','court') THEN 0 ELSE 1 END, created_at DESC LIMIT ?",tid,now,page).all();
   if(!results.length)return result;
   let accessToken;
   for(const row of results){
+    const pref=await get(db,'SELECT mask FROM match_alert_preferences WHERE uid=?',row.uid).first();
+    if(!allowedAlert(pref?.mask,row.kind)){
+      await get(db,"UPDATE "+ALERT_TABLE+" SET push_status='inbox_only' WHERE id=? AND push_status IN ('pending','retry')",row.id).run();
+      result.processed++;
+      continue;
+    }
     const devices=(await get(db,'SELECT token FROM match_alert_devices WHERE uid=? ORDER BY updated_at DESC LIMIT 4',row.uid).all()).results;
     if(result.attempts+devices.length>budget){result.hasMoreReady=true;break;}
     // Reserve an attempt. Unknown outcomes after interruption are not resent blindly.
@@ -268,18 +283,51 @@ async function linkRecipient(env,db,actor,body){
   if(uid!==null&&privateRecipients(row,[uid],false).includes(uid)){
     const cfg=await get(db,'SELECT enabled FROM match_alert_state WHERE tournament_id=?',tid).first();
     if(cfg?.enabled===1){
-      await inboxRow(db,{id:await fp(JSON.stringify(['registration',tid,div,registrationId,uid])),uid,tid,div,kind:'registration',title:'접수 완료',body:buildAlertBody(row.tournamentName,{kind:'registration',divisionName:row.tournamentDivision}),at:Date.now()}).run();
-      return {linked:true,registrationNotice:true};
+      const saved=await inboxRow(db,{id:await fp(JSON.stringify(['registration',tid,div,registrationId,uid])),uid,tid,div,kind:'registration',title:'접수 완료',body:buildAlertBody(row.tournamentName,{kind:'registration',divisionName:row.tournamentDivision}),at:Date.now()}).run();
+      return {linked:true,registrationNotice:Boolean(saved.meta?.changes)};
     }
   }
   return {linked:uid!==null,registrationNotice:false};
 }
+const TEST_COOLDOWN_MS=60_000;
+const testAvailable = env => Boolean(env.MATCH_ALERTS_VAPID_KEY && serviceEmail(env) && env.FIREBASE_PRIVATE_KEY);
+async function sendDeviceTest(env,db,uid,token){
+  if(!testAvailable(env))throw fail(503,'테스트 발송 설정이 아직 준비되지 않았습니다.');
+  if(!validToken(token))throw fail(400,'이 기기의 알림 연결을 먼저 확인해 주세요.');
+  const owned=await get(db,'SELECT 1 AS owned FROM match_alert_devices WHERE token=? AND uid=?',token,uid).first();
+  if(!owned)throw fail(409,'이 기기를 내 계정의 알림 기기로 연결해 주세요.');
+  const now=Date.now();
+  const reserved=await get(db,`INSERT INTO match_alert_preferences(uid,last_test_at) VALUES(?,?)
+    ON CONFLICT(uid) DO UPDATE SET last_test_at=excluded.last_test_at WHERE match_alert_preferences.last_test_at<=?`,uid,now,now-TEST_COOLDOWN_MS).run();
+  if(!reserved.meta?.changes)throw fail(429,'테스트 알림은 1분에 한 번 보낼 수 있어요.');
+  const bearer=await oauth(env).catch(()=>{throw fail(503,'푸시 인증에 실패했습니다. 잠시 후 다시 시도해 주세요.');});
+  const response=await fetch('https://fcm.googleapis.com/v1/projects/'+env.FIREBASE_PROJECT_ID+'/messages:send',{
+    method:'POST',redirect:'manual',headers:{authorization:'Bearer '+bearer,'content-type':'application/json'},
+    body:JSON.stringify({message:{token,data:{
+      kind:'test',title:'230MATCH 테스트 알림',body:'이 기기의 알림이 정상적으로 도착했어요.',
+      tag:'230match-test-'+crypto.randomUUID(),path:'/?matchAlert=1'
+    },webpush:{headers:{TTL:'90',Urgency:'high'}}}})
+  }).catch(()=>{throw fail(503,'테스트 발송 응답을 확인하지 못했습니다.');});
+  if(!response.ok){
+    if(response.status===404){
+      const detail=await response.json().catch(()=>null);
+      if(detail?.error?.details?.some(x=>x.errorCode==='UNREGISTERED')){
+        await get(db,'DELETE FROM match_alert_devices WHERE token=? AND uid=?',token,uid).run();
+        throw fail(409,'이 기기의 연결이 만료됐어요. 알림을 다시 연결해 주세요.');
+      }
+    }
+    throw fail(503,'푸시 서버가 테스트 발송을 받지 못했습니다.');
+  }
+  return {accepted:true};
+}
+const liveActions=new Set(['registration','changed','configure','link']);
 export async function onRequest(ctx) {
   const {request,env}=ctx;
   const origin=new URL(request.url).origin;
   if(origin!=='https://tennis230.pages.dev')return json(STORE_OFF);
   if(request.method!=='POST')return json({error:'POST only'},405);
-  if(env.MATCH_ALERTS_ENABLED!=='true'||!env.MATCH_PRIVATE_DB||!projectEnvOk(env))return json(STORE_OFF);
+  if(!env.MATCH_PRIVATE_DB||!projectEnvOk(env))return json(STORE_OFF);
+  const liveAlertsEnabled=env.MATCH_ALERTS_ENABLED==='true';
   if(request.headers.has('origin')&&request.headers.get('origin')!==origin)return json({error:'허용되지 않은 요청입니다.'},403);
   const db=env.MATCH_PRIVATE_DB;
   try {
@@ -287,11 +335,12 @@ export async function onRequest(ctx) {
     const uid=await who(request,env);
     const raw=await request.text();if(raw.length>15000)throw fail(413,'요청 크기 제한을 초과했습니다.');
     const body=parse(raw);if(!body||typeof body!=='object')throw fail(400,'요청을 확인해 주세요.');
+    if(!liveAlertsEnabled&&liveActions.has(body.action))return json({available:true,enabled:false,liveAlertsEnabled:false,skipped:true});
     let result;
     if(body.action==='status'){
       const full=organizer(env,uid);
       let canConfigure=full,canLink=full,canObserve=full;
-      if(!full&&body.tryManage===true&&validId(body.tid)&&validId(body.div)){
+      if(liveAlertsEnabled&&!full&&body.tryManage===true&&validId(body.tid)&&validId(body.div)){
         try{
           const {workspace}=await readTournament(env,body.tid);
           canConfigure=canManageAlertScope(workspace,uid,body.tid,body.div,'configure');
@@ -299,7 +348,7 @@ export async function onRequest(ctx) {
           canObserve=canManageAlertScope(workspace,uid,body.tid,body.div,'observe');
         }catch(e){if(e?.status!==404)throw e;}
       }
-      const state=validId(body.tid)?await get(db,'SELECT enabled,last_unlinked FROM match_alert_state WHERE tournament_id=?',body.tid).first():null;
+      const state=liveAlertsEnabled&&validId(body.tid)?await get(db,'SELECT enabled,last_unlinked FROM match_alert_state WHERE tournament_id=?',body.tid).first():null;
       let counts=null;
       if(state&&canObserve){
         const query='SELECT push_status,COUNT(*) AS n FROM '+ALERT_TABLE+' WHERE tournament_id=? AND created_at>? ';
@@ -307,7 +356,15 @@ export async function onRequest(ctx) {
           ? await get(db,query+'GROUP BY push_status',body.tid,Date.now()-24*60*60_000).all()
           : await get(db,query+'AND division_id=? GROUP BY push_status',body.tid,Date.now()-24*60*60_000,body.div).all();
       }
-      result={uid,tid:validId(body.tid)?body.tid:'',canManage:canObserve,canConfigure,canLink,enabled:state?.enabled===1,vapidKey:env.MATCH_ALERTS_VAPID_KEY||'',unlinked:canConfigure?Number(state?.last_unlinked||0):0,counts:Object.fromEntries((counts?.results||[]).map(row=>[row.push_status,row.n]))};
+      const pref=await get(db,'SELECT mask FROM match_alert_preferences WHERE uid=?',uid).first();
+      result={uid,tid:validId(body.tid)?body.tid:'',canManage:liveAlertsEnabled&&canObserve,canConfigure:liveAlertsEnabled&&canConfigure,canLink:liveAlertsEnabled&&canLink,enabled:state?.enabled===1,liveAlertsEnabled,testAvailable:testAvailable(env),preferences:preferencesFromMask(pref?.mask??DEFAULT_ALERT_MASK),vapidKey:env.MATCH_ALERTS_VAPID_KEY||'',unlinked:canConfigure?Number(state?.last_unlinked||0):0,counts:Object.fromEntries((counts?.results||[]).map(row=>[row.push_status,row.n]))};
+    }else if(body.action==='save-preferences'){
+      const mask=maskFromPreferences(body.preferences);
+      if(mask===null)throw fail(400,'알림 종류 설정을 확인해 주세요.');
+      await get(db,'INSERT INTO match_alert_preferences(uid,mask) VALUES(?,?) ON CONFLICT(uid) DO UPDATE SET mask=excluded.mask',uid,mask).run();
+      result={ok:true,preferences:preferencesFromMask(mask)};
+    }else if(body.action==='test-device'){
+      result=await sendDeviceTest(env,db,uid,body.token);
     }else if(body.action==='inbox'){
       const [items, unread] = await Promise.all([get(db,'SELECT id,tournament_id,division_id,kind,title,body,created_at,read_at FROM '+ALERT_TABLE+' WHERE uid=? ORDER BY created_at DESC,id DESC LIMIT 50',uid).all(),
         get(db,'SELECT COUNT(*) AS n FROM (SELECT id FROM '+ALERT_TABLE+' WHERE uid=? AND read_at IS NULL LIMIT 100)',uid).first()]);
@@ -318,7 +375,8 @@ export async function onRequest(ctx) {
       result={ok:true};
     }else if(body.action==='enable-device'){
       if(!validToken(body.token)||!env.MATCH_ALERTS_VAPID_KEY)throw fail(400,'기기 알림 연결을 확인해 주세요.');
-      await get(db,'INSERT INTO match_alert_devices(token,uid,updated_at) VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET uid=excluded.uid, updated_at=excluded.updated_at',body.token,uid,Date.now()).run();
+      const saved=await get(db,'INSERT INTO match_alert_devices(token,uid,updated_at) VALUES(?,?,?) ON CONFLICT(token) DO UPDATE SET updated_at=excluded.updated_at WHERE match_alert_devices.uid=excluded.uid',body.token,uid,Date.now()).run();
+      if(!saved.meta?.changes)throw fail(409,'다른 계정에 연결된 기기입니다. 기존 계정에서 알림을 해제해 주세요.');
       await get(db,'DELETE FROM match_alert_devices WHERE uid=? AND token NOT IN (SELECT token FROM match_alert_devices WHERE uid=? ORDER BY updated_at DESC LIMIT 4)',uid,uid).run();
       result={ok:true};
     }else if(body.action==='disable-device'){
@@ -340,6 +398,6 @@ export async function onRequest(ctx) {
     }else throw fail(400,'알림 요청을 확인해 주세요.');
     return json({available:true,...result});
   }catch(e){
-    return json({available:true,error:e.status?e.message:'알림 서버가 잠시 응답하지 못했습니다.'},e.status||500);
+    return json({available:e.status!==401,liveAlertsEnabled,error:e.status?e.message:'알림 서버가 잠시 응답하지 못했습니다.'},e.status||500);
   }
 }

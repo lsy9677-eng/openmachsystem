@@ -34,8 +34,9 @@ const messaging = firebase.messaging();
 messaging.onBackgroundMessage(payload=>{
   // This worker accepts only the new server's data-only messages.
   if(payload.notification || !String(payload.data?.tag||'').startsWith('230match-'))return;
-  return self.registration.showNotification('230MATCH 경기 알림',{
-    body:'앱에서 새 알림을 확인하세요.',
+  const test=payload.data?.kind==='test'&&String(payload.data.tag).startsWith('230match-test-');
+  return self.registration.showNotification(test?'230MATCH 테스트 알림':'230MATCH 경기 알림',{
+    body:test?'이 기기에 보낸 테스트 알림입니다.':'앱에서 새 알림을 확인하세요.',
     icon:'/icon-192.png', badge:'/icon-192.png', tag:payload.data.tag,
     renotify:false, data:{path:safePath(payload.data.path)}
   });

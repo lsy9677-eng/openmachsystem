@@ -4,7 +4,8 @@ const SCOPE='/match-alerts-push/';
 const STORAGE='230match-private-alert-device-v1';
 const MSG_URL='https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging.js';
 let messagingApi, foregroundOff, currentUid='', hooks=null, contextFor=null, ui=null, available=false, changedQueued=false;
-let logoutGeneration=0;
+let logoutGeneration=0,lastTestReceipt=0;
+const ALERT_KINDS=[['registration','접수 완료'],['wait','코트 대기 순번'],['court','코트 배정·변경'],['start','시합 시작'],['finish','시합 종료']];
 const cache=()=>{try{return JSON.parse(localStorage.getItem(STORAGE)||'null')}catch{return null;}};
 const save=x=>{try{x?localStorage.setItem(STORAGE,JSON.stringify(x)):localStorage.removeItem(STORAGE)}catch{}};
 async function ask(runtime,action,body={}){
@@ -19,12 +20,24 @@ function getMessaging(runtime){return messagingApi.getMessaging(runtime.api.getA
 function canPush(){return 'Notification'in globalThis&&'serviceWorker'in navigator&&isSecureContext;}
 async function bindForeground(runtime){
   if(foregroundOff)return;
-  if(!canPush()||Notification.permission!=='granted'||cache()?.uid!==runtime.auth.currentUser.uid)return;
+  if(!canPush()||Notification.permission!=='granted'||!runtime.auth.currentUser||cache()?.uid!==runtime.auth.currentUser.uid)return;
+  const uid=runtime.auth.currentUser.uid;
   messagingApi ||= await import(MSG_URL);
   if(!(await messagingApi.isSupported()))return;
-  foregroundOff=messagingApi.onMessage(getMessaging(runtime),()=>{void refresh(false);});
+  if(foregroundOff||runtime.auth.currentUser?.uid!==uid)return;
+  foregroundOff=messagingApi.onMessage(getMessaging(runtime),payload=>{
+    if(runtime.auth.currentUser?.uid!==uid)return;
+    if(payload?.data?.kind==='test'&&String(payload.data.tag||'').startsWith('230match-test-')){
+      lastTestReceipt=Date.now();
+      if(ui)ui.testInfo.textContent='이 기기에서 테스트 알림을 받았어요.';
+      return;
+    }
+    void refresh(false);
+  });
 }
 async function enable(runtime,vapidKey,permissionRequest){
+  const uid=runtime?.auth?.currentUser?.uid;
+  if(!uid)throw new Error('먼저 로그인해 주세요.');
   if(!canPush())throw new Error('이 기기에서는 푸시를 지원하지 않습니다. 알림함은 계속 이용할 수 있어요.');
   if(!vapidKey)throw new Error('대회 앱의 기기 알림 설정이 아직 준비되지 않았습니다.');
   if(Notification.permission!=='granted'&&await permissionRequest!=='granted') throw new Error('기기 알림 권한을 허용해 주세요. 허용하지 않아도 앱 알림함은 사용할 수 있어요.');
@@ -39,9 +52,11 @@ async function enable(runtime,vapidKey,permissionRequest){
   const messaging=getMessaging(runtime);
   const token=await messagingApi.getToken(messaging,{vapidKey,serviceWorkerRegistration:worker});
   if(!token)throw new Error('이 기기를 연결하지 못했습니다.');
+  if(runtime.auth.currentUser?.uid!==uid)throw new Error('로그인 계정이 바뀌었어요. 다시 시도해 주세요.');
   const r=await ask(runtime,'enable-device',{token});
   if(!r.available||!r.ok)throw new Error('이 기기를 알림 서버에 연결하지 못했습니다.');
-  save({uid:runtime.auth.currentUser.uid,token});
+  if(runtime.auth.currentUser?.uid!==uid)throw new Error('로그인 계정이 바뀌었어요. 다시 시도해 주세요.');
+  save({uid,token});
   await bindForeground(runtime);
 }
 async function disable(runtime,{logout=false}={}){
@@ -55,7 +70,7 @@ async function disable(runtime,{logout=false}={}){
   if(!unlinked&&!deleted&&!logout)throw new Error('기기의 알림 연결을 끄지 못했어요. 다시 시도해 주세요.');
 }
 export async function logoutMatchAlerts(runtime){
-  logoutGeneration++;currentUid='';available=false;
+  logoutGeneration++;lastTestReceipt=0;currentUid='';available=false;
   if(ui){ui.button.hidden=true;ui.dialog.close();ui.list.replaceChildren();}
   // Even a disconnected server must not trap the user in the login session.
   await Promise.race([disable(runtime,{logout:true}),new Promise(resolve=>setTimeout(resolve,3200))]);
@@ -81,16 +96,54 @@ function mount(){
   #matchPrivateAlertsDialog a{align-self:start;font-weight:750}
   #matchPrivateAlertsDialog label{display:grid;gap:4px;margin:.4rem 0}
   #matchPrivateAlertsDialog input{font:inherit;max-width:100%;min-height:34px}
+  #matchPrivateAlertsDialog .ma-pref[hidden]{display:none}
+  #matchPrivateAlertsDialog .ma-pref{min-width:0;margin:0;border:1px solid #c5d4e6;border-radius:12px;padding:10px 12px}
+  #matchPrivateAlertsDialog .ma-pref legend{font-weight:750;padding:0 5px}
+  #matchPrivateAlertsDialog .ma-pref label{display:flex;align-items:center;gap:8px;margin:0;min-height:38px}
+  #matchPrivateAlertsDialog .ma-pref input{width:18px;min-height:18px;accent-color:#21654e}
+  #matchPrivateAlertsDialog .ma-pref-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:0 10px;margin:.25rem 0 .5rem}
+  #matchPrivateAlertsDialog .ma-test-note{width:100%;margin:0}
+  #matchPrivateAlertsDialog .ma-test-info:empty{display:none}
   `;document.head.append(style);}
   const btn=makeButton('🔔 내 알림');btn.id='matchPrivateAlertsBtn';btn.hidden=true;
   const container=qs('#openSocialLoginBtn')?.parentElement||qs('header .top-actions')||qs('header')||qs('main')||document.body;
   container.append(btn);
+  const settingsShortcut=qs('#enablePushBtn');
+  if(settingsShortcut)settingsShortcut.textContent='알림 종류 설정 · 이 기기 테스트';
   const dialog=el('dialog');dialog.id='matchPrivateAlertsDialog';dialog.setAttribute('aria-labelledby','matchPrivateAlertsTitle');
   const inner=el('section');inner.className='ma-inner';const head=el('div');head.className='ma-head';
   const title=el('h2','🔔 내 경기 알림');title.id='matchPrivateAlertsTitle';const close=makeButton('닫기 ×');close.addEventListener('click',()=>dialog.close());head.append(title,close);
   const status=el('div');status.className='ma-desc';status.setAttribute('aria-live','polite');
   const actions=el('div');actions.className='ma-actions';const device=makeButton('이 기기 알림 켜기'), reload=makeButton('새로고침');
-  const copy=makeButton('내 계정 연결 ID 복사');actions.append(device,reload,copy);
+  const copy=makeButton('내 계정 연결 ID 복사'), test=makeButton('이 기기로 테스트');
+  test.disabled=true;
+  const testInfo=el('p');testInfo.className='ma-desc ma-test-note ma-test-info';testInfo.setAttribute('role','status');
+  const testNote=el('p');testNote.className='ma-desc ma-test-note';actions.append(device,test,reload,copy,testNote,testInfo);
+  const prefs=el('fieldset');prefs.className='ma-pref';prefs.hidden=true;prefs.append(el('legend','내 알림 설정'));
+  const prefsNote=el('p','전체 수신을 끄면 종류별 설정은 그대로 저장되며, 대회 알림만 받지 않습니다.');
+  prefsNote.className='ma-desc';prefs.append(prefsNote);
+  const prefGrid=el('div');prefGrid.className='ma-pref-grid';
+  const switches={};
+  for(const [key,label] of [['all','전체 수신'],...ALERT_KINDS]){
+    const row=el('label'), control=el('input');control.type='checkbox';control.dataset.alertKind=key;
+    control.checked=true;switches[key]=control;row.append(control,el('span',label));
+    (key==='all'?prefs:prefGrid).append(row);
+  }
+  const savePrefs=makeButton('설정 저장'), prefInfo=el('p');prefInfo.className='ma-desc';prefInfo.setAttribute('role','status');
+  prefs.append(prefGrid,savePrefs,prefInfo);
+  let preferenceDirty=false;
+  const setKindAccess=()=>{for(const [key] of ALERT_KINDS)switches[key].disabled=!switches.all.checked;};
+  for(const input of Object.values(switches))input.addEventListener('change',()=>{
+    preferenceDirty=true;setKindAccess();prefInfo.textContent='변경한 설정을 저장해 주세요.';
+  });
+  function renderPrefs(values,force=false){
+    if(!values){prefs.hidden=true;preferenceDirty=false;return;}
+    prefs.hidden=false;
+    if(preferenceDirty&&!force)return;
+    preferenceDirty=false;
+    for(const [key,control] of Object.entries(switches))control.checked=values[key]!==false;
+    setKindAccess();
+  }
   const admin=el('details');admin.hidden=true;const adminTitle=el('summary','대회 알림 운영 설정');const toggle=makeButton('');
   const metrics=el('div');metrics.className='ma-desc';
   const adminNote=el('p','팀 동료는 본인이 알려준 로그인 계정 ID를 신원 확인 후 등록해야 합니다. 이름이나 전화번호만으로 자동 연결하지 않습니다.');
@@ -105,8 +158,8 @@ function mount(){
   const linkFields=el('div');
   linkFields.append(adminNote,field('참가 신청 ID (팀 목록에서 선택 가능)',registration),teamOptions,field('선수 자리',player),field('로그인 계정 ID',uid),add,del);
   admin.append(adminTitle,toggle,metrics,linkFields);
-  const list=el('div');list.className='ma-list';inner.append(head,status,actions,admin,list);dialog.append(inner);document.body.append(dialog);
-  ui={button:btn,dialog,status,list,device,admin,toggle,teamOptions,metrics,linkFields};
+  const list=el('div');list.className='ma-list';inner.append(head,status,actions,prefs,admin,list);dialog.append(inner);document.body.append(dialog);
+  ui={button:btn,dialog,status,list,device,admin,toggle,teamOptions,metrics,linkFields,test,testInfo,testNote,renderPrefs,prefInfo};
   btn.addEventListener('click',()=>{dialog.showModal();void refresh(true);});
   reload.addEventListener('click',()=>void refresh(true));
   copy.addEventListener('click',async()=>{try{if(!currentUid)throw new Error('먼저 로그인해 주세요.');await navigator.clipboard.writeText(currentUid);status.textContent='로그인 계정 ID를 복사했어요.';}catch(error){status.textContent=error.message||'계정 ID를 복사하지 못했습니다.'; }});
@@ -119,7 +172,54 @@ function mount(){
       if(cache()?.uid===rt.auth.currentUser.uid){await disable(rt);status.textContent='이 기기 알림을 껐어요. 앱 알림함은 계속 이용할 수 있습니다.';}
       else {await enable(rt,contextFor?.vapidKey,permissionRequest);status.textContent='이 기기 알림을 켰어요.';}
       reflectDevice();
-    }catch(e){status.textContent=e.message;}finally{device.disabled=false;}
+    }catch(e){status.textContent=e.message;}finally{reflectDevice();}
+  });
+  savePrefs.addEventListener('click',async()=>{
+    const generation=logoutGeneration;
+    savePrefs.disabled=true;
+    try{
+      const rt=await hooks.getRuntime();
+      if(generation!==logoutGeneration)return;
+      const preferences=Object.fromEntries(Object.entries(switches).map(([key,control])=>[key,control.checked]));
+      const saved=await ask(rt,'save-preferences',{preferences});
+      if(generation!==logoutGeneration)return;
+      if(!saved.preferences)throw new Error('알림 설정을 저장하지 못했습니다.');
+      if(contextFor)contextFor.preferences=saved.preferences;
+      renderPrefs(saved.preferences,true);
+      prefInfo.textContent='알림 설정을 저장했어요.';
+    }catch(e){if(generation===logoutGeneration)prefInfo.textContent=e.message;}
+    finally{savePrefs.disabled=false;}
+  });
+  test.addEventListener('click',async()=>{
+    if(!contextFor?.testAvailable||test.dataset.busy==='1')return;
+    const generation=logoutGeneration, begun=Date.now();
+    test.dataset.busy='1';reflectDevice();
+    const permissionRequest=canPush()&&Notification.permission!=='granted'?Notification.requestPermission().catch(()=> 'denied'):null;
+    testInfo.textContent='현재 기기의 테스트 알림을 준비 중이에요.';
+    try{
+      const rt=await hooks.getRuntime();
+      const uid=rt.auth.currentUser?.uid;
+      if(!uid||generation!==logoutGeneration)return;
+      if(cache()?.uid!==uid||Notification.permission!=='granted'){
+        await enable(rt,contextFor?.vapidKey,permissionRequest);
+      }
+      const stored=cache();
+      if(generation!==logoutGeneration||stored?.uid!==uid||!stored.token)return;
+      await bindForeground(rt);
+      if(generation!==logoutGeneration)return;
+      let result;
+      try{result=await ask(rt,'test-device',{token:stored.token});}
+      catch(e){
+        if(e.status!==409||generation!==logoutGeneration)throw e;
+        await enable(rt,contextFor?.vapidKey,null);
+        if(generation!==logoutGeneration||cache()?.uid!==uid) return;
+        result=await ask(rt,'test-device',{token:cache().token});
+      }
+      if(generation!==logoutGeneration)return;
+      if(!result.accepted)throw new Error('기기 테스트 알림을 접수하지 못했습니다.');
+      if(lastTestReceipt<begun)testInfo.textContent='푸시 서버가 발송 요청을 접수했어요. 알림창이나 이 화면에서 수신을 확인해 주세요.';
+    }catch(e){if(generation===logoutGeneration&&lastTestReceipt<begun)testInfo.textContent=e.message;}
+    finally{delete test.dataset.busy;reflectDevice();}
   });
   toggle.addEventListener('click',async()=>{
     const env=hooks.context(), on=!contextFor?.enabled;
@@ -152,7 +252,13 @@ function setTeamOptions(list){
   const refs=hooks?.context()?.teams||[];
   list.replaceChildren(...refs.slice(0,256).map(t=>{const o=el('option');o.value=String(t.id||'');o.label=String(t.teamName||'');return o;}));
 }
-function reflectDevice(){if(!ui)return;ui.device.textContent=cache()?.uid===currentUid?'이 기기 알림 끄기':'이 기기 알림 켜기';ui.device.disabled=!canPush()||(!contextFor?.vapidKey&&cache()?.uid!==currentUid);}
+function reflectDevice(){
+  if(!ui)return;
+  const linked=Boolean(currentUid)&&cache()?.uid===currentUid;
+  ui.device.textContent=linked?'이 기기 알림 끄기':'이 기기 알림 켜기';
+  ui.device.disabled=ui.test.dataset.busy==='1'||!canPush()||(!contextFor?.vapidKey&&!linked);
+  ui.test.disabled=ui.test.dataset.busy==='1'||!contextFor?.testAvailable||!canPush()||(!contextFor?.vapidKey&&!linked);
+}
 function inboxItem(row, runtime){
   const article=el('article');article.dataset.unread=row.read_at?'0':'1';
   article.append(el('strong',(row.read_at?'':'● ')+String(row.title||'')));
@@ -184,10 +290,13 @@ async function refresh(includeStatus){
     mount();
     contextFor=all[1]||{};
     ui.button.hidden=false; ui.button.textContent='🔔 내 알림'+(all[0].unread?' '+(all[0].unread>=100?'99+':all[0].unread):'');
-    ui.status.textContent=all[0].items?.length?'최근 50개 알림':'아직 받은 경기 알림이 없어요.';
+    const received=all[0].items?.length?'최근 50개 알림':'아직 받은 경기 알림이 없어요.';
+    ui.status.textContent=contextFor.liveAlertsEnabled===false?'운영 대회 알림은 현재 꺼져 있습니다. '+received:received;
+    ui.renderPrefs(contextFor.preferences);
+    ui.testNote.textContent=!canPush()?'이 브라우저에서는 기기 테스트를 지원하지 않습니다.':!contextFor.testAvailable?'기기 테스트 서비스가 아직 준비되지 않았습니다.':'테스트는 현재 기기에만 보내며, 실제 대회 알림을 켜지 않습니다. 처음에는 기기 알림 허용이 필요합니다.';
     ui.list.replaceChildren(...(all[0].items||[]).map(row=>inboxItem(row,rt)));
     ui.admin.hidden=contextFor.canManage!==true;
-    ui.toggle.hidden=contextFor.canConfigure!==true;
+    ui.toggle.hidden=contextFor.liveAlertsEnabled!==true||contextFor.canConfigure!==true;
     ui.linkFields.hidden=contextFor.canLink!==true;
     if(contextFor.canManage===true&&ui.admin.open)setTeamOptions(ui.teamOptions);
     const n=contextFor.counts||{};
@@ -218,7 +327,7 @@ export function matchAlertAuthChanged(user){
   logoutGeneration++;
   if(foregroundOff){foregroundOff();foregroundOff=null;}
   available=false;contextFor=null;
-  if(!user||currentUid!==user.uid){currentUid=user?.uid||'';if(ui){ui.button.hidden=true;ui.dialog.close();ui.list.replaceChildren();}}
+  if(!user||currentUid!==user.uid){currentUid=user?.uid||'';lastTestReceipt=0;if(ui){ui.button.hidden=true;ui.dialog.close();ui.list.replaceChildren();ui.testInfo.textContent='';ui.prefInfo.textContent='';ui.renderPrefs(null,true);}}
   if(user)void refresh(true);
 }
 export async function openMatchAlertCenter(){
@@ -228,7 +337,7 @@ export async function openMatchAlertCenter(){
   return true;
 }
 export function matchAlertPrimaryActive(tid){return isTournamentMatchAlertsActive(tid);}
-export function isTournamentMatchAlertsActive(tid){return available&&contextFor?.tid===tid&&contextFor.enabled===true;}
+export function isTournamentMatchAlertsActive(tid){return available&&contextFor?.liveAlertsEnabled===true&&contextFor.tid===tid&&contextFor.enabled===true;}
 export function matchAlertSavedTournament(runtime,tid,div,attempt=0){
   if(isDevelopment||!runtime?.auth?.currentUser||!tid)return;
   if(changedQueued?.tid===tid){changedQueued.retry=true;return;}
