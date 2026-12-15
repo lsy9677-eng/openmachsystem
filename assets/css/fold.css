@@ -1,0 +1,75 @@
+/* 230MATCH UI fold v1 (2026-12-15) — ui-fold.js 짝꿍
+   접힌 항목: 제목 줄만 보임 / 펼친 항목: 원래 내용 그대로 */
+
+/* 접힘: 제목 줄 외 모든 자식 숨김 */
+html:root body .uf-fold:not(.uf-open) > :not(.uf-head){ display:none !important; }
+
+/* 제목 줄 = 누를 수 있는 한 줄 */
+html:root body .uf-head{
+  position:relative;
+  cursor:pointer;
+  min-height:44px;
+  padding-right:34px !important;
+  -webkit-tap-highlight-color:transparent;
+  user-select:none;
+}
+html:root body .uf-head::after{
+  content:"";
+  position:absolute;
+  right:10px;
+  top:50%;
+  width:9px;
+  height:9px;
+  margin-top:-7px;
+  border-right:2px solid currentColor;
+  border-bottom:2px solid currentColor;
+  opacity:.55;
+  transform:rotate(45deg);
+  transition:transform 180ms cubic-bezier(0.23,1,0.32,1), margin-top 180ms cubic-bezier(0.23,1,0.32,1);
+}
+html:root body .uf-fold.uf-open > .uf-head::after{
+  transform:rotate(-135deg);
+  margin-top:-2px;
+}
+html:root body .uf-head:focus-visible{ outline:2px solid var(--p-navy,#183a64); outline-offset:2px; border-radius:8px; }
+
+/* 접힌 카드는 위아래 여백도 줄여 한 줄처럼 */
+html:root body .uf-fold.panel:not(.uf-open),
+html:root body section.uf-fold:not(.uf-open),
+html:root body article.uf-fold:not(.uf-open){
+  padding-top:10px !important;
+  padding-bottom:10px !important;
+}
+html:root body .uf-fold:not(.uf-open) > .uf-head{ margin-bottom:0 !important; padding-bottom:0 !important; border-bottom:0 !important; }
+
+/* 펼칠 때 살짝 나타나기 (Emil: 짧게, ease-out) */
+@media (prefers-reduced-motion:no-preference){
+  html:root body .uf-fold.uf-open > :not(.uf-head){ animation:ufIn 180ms cubic-bezier(0.23,1,0.32,1); }
+  @keyframes ufIn{ from{ opacity:0; transform:translateY(-4px); } to{ opacity:1; transform:none; } }
+}
+
+/* 모바일: 제목 밑 설명문·영문 칩 제거 → 세로 길이 단축 */
+@media (max-width:760px){
+  html:root body #view-home .section-head p,
+  html:root body #view-home .stage3212-hub-head p,
+  html:root body #view-home .stage331-dashboard-head p,
+  html:root body #view-home .section-head .legacy-home-chip,
+  html:root body #view-home .stage3212-hub-head .legacy-home-chip,
+  html:root body #view-home .stage331-dashboard-head .legacy-home-chip,
+  html:root body #view-records .section-head p{
+    display:none !important;
+  }
+  html:root body #view-home .uf-fold .uf-head h2{ font-size:17px !important; margin:0 !important; }
+  html:root body #view-home .uf-fold .uf-head h3{ font-size:15px !important; margin:0 !important; }
+  /* 제목 줄 안의 보조 버튼은 한 줄에 같이 */
+  html:root body #view-home .uf-head.section-head,
+  html:root body #view-home .uf-head.legacy-card-head,
+  html:root body #view-records .uf-head.section-head{
+    display:flex !important;
+    flex-direction:row !important;
+    align-items:center !important;
+    justify-content:space-between !important;
+    gap:8px !important;
+  }
+  html:root body #view-records .uf-head.section-head > div:last-child:not(:first-child){ display:flex; gap:6px; }
+}
