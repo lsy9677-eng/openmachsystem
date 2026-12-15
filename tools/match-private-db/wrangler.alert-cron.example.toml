@@ -1,0 +1,20 @@
+# Copy locally to wrangler.toml only when preparing a reviewed, isolated deployment.
+# Replace the placeholder with a dedicated D1 database, never an unrelated project database.
+name = "230match-alert-queue"
+main = "alert-cron.js"
+compatibility_date = "2026-10-26"
+workers_dev = false
+preview_urls = false
+
+[triggers]
+crons = ["* * * * *"]
+
+[vars]
+MATCH_ALERTS_ENABLED = "false"
+MATCH_ALERT_CRON_ENABLED = "false"
+FIREBASE_PROJECT_ID = "open-match-manager"
+
+[[d1_databases]]
+binding = "MATCH_PRIVATE_DB"
+database_name = "230match-private"
+database_id = "REPLACE_WITH_REVIEWED_DATABASE_ID"
