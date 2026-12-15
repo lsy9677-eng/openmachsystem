@@ -10861,7 +10861,7 @@ document.getElementById('saveAuthSettingsBtn')?.addEventListener('click',saveAut
 setupMatchAlerts({getRuntime:getAuthRuntime,context:()=>{
   const ctx=registrationContext();
   const teams=canOperate()?registrationAdminRowsByDivision().filter(row=>String(row.divisionId)===ctx.divisionId&&!row.trashed&&!row.deletedToTrash).map(({id,teamName})=>({id,teamName})):[];
-  return {tid:ctx.tournamentId,div:ctx.divisionId,teams};
+  return {tid:ctx.tournamentId,div:ctx.divisionId,canOperate:canOperate(),teams};
 }});
 loadAuthSettingsPanel();renderAuthStatus();startAuth((user,role,error,profile)=>{if(error)notice('간편로그인 연결 오류: '+(error.message||error),'error');applyAuthenticatedRole(user,role,profile);renderNotificationStatus();});
 
