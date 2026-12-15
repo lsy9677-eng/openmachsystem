@@ -1,0 +1,16 @@
+# 230MATCH player-result reports
+
+The existing operator result workflow stays authoritative. An organizer can turn on **운영 → 선수 경기 결과 제출 → 선수 제출 후 운영진 확정** per tournament (off unless explicitly saved). A signed-in participant opens **내 경기** and submits a standard 6:0–5 result only once their match is in the active-playing state. The operator opens **선수 제출 내역 보기**, checks the candidate, and confirms through the existing prelim/finals dialog. Only that existing confirmation changes standings, bracket advancement, or court queues. Finalized results and exceptions remain operator-only.
+
+- Client permissions are only a display hint. The Cloudflare Pages function independently verifies the Firebase ID token against the configured project and checks the committed tournament setting, department, exact teams, current state, and registration links. It doesn't accept caller-supplied UIDs, names, or phone numbers for authorization.
+- A representative's UID must match both the committed team and approved registration. A partner needs an explicit, private, organizer-verified link; replacing a participant invalidates older links. Historical teams without either connection cannot self-submit until linked.
+- The private D1 primary key prevents concurrent duplicate or conflicting reports for the same assignment. An identical retry is safe; a different second report is rejected and directed to the operator. Roster/assignment changes invalidate old candidates even if the match ID is reused.
+- The signed-in moderator's exact UID must be in a valid scoped grant, signed admin claim, or verified server-side allowlist. UI role/PIN and editable Firebase profile data are not accepted as authorization to read the review queue.
+- A report is not an official result. Opponent-consensus automatic finalization would require a dedicated server transaction pipeline for bracket advancement and concurrent workspace edits; it should not restore client-side broad writes.
+
+## Release checklist
+
+1. Bind the same private Cloudflare Pages D1 database as the tournament alerts under `MATCH_PRIVATE_DB` (preview should use independent synthetic data). Apply the identity-link migration first, then `migrations/0002_player_score_reports.sql`. An identity link has tournament/department/registration/user identity and `linked_at` as an ISO timestamp; no player gets direct DB access.
+2. Existing Pages Firebase service account variables are reused for read-only authoritative workspace and registration lookups. Provide verified organizer Firebase UIDs in `MATCH_SCORE_ADMIN_UIDS` (comma separated) for organizers without signed admin claims. Verify the Firebase production workspace writes remain restricted to genuine organizers.
+3. Run `node --test tests/player-score-reports.test.mjs`. In a synthetic preview test two devices with linked team members, one stranger, one correct and one conflicting submission, operator confirmation, reconnect after submitting, roster replacement, result already entered, completed tournament, and division changes. Do not test on real competition records.
+4. Update the client asset/release cache version at integration. Keep the tournament toggle off until browser/native flows are verified. No schema changes are made to production Firebase rules by this branch.
