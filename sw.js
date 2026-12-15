@@ -1,64 +1,61 @@
 if(self.location.origin!=='https://tennis230.pages.dev')throw new Error('Service workers disabled outside production');
-const CACHE_NAME = "230match-v510127";
+const CACHE_NAME = '230match-v510129';
 const CORE_ASSETS = [
-  "./",
-  "./index.html",
-  "./manifest.json",
-  "./icon-180.png?v=230match",
-  "./icon-192.png?v=230match",
-  "./icon-512.png?v=230match"
+  './', './index.html', './manifest.json',
+  './icon-180.png?v=230match', './icon-192.png?v=230match', './icon-512.png?v=230match'
 ];
+const STATIC_ASSET = /\.(?:js|mjs|css|png|jpe?g|webp|gif|svg|ico|woff2?|mp3)$/i;
+const DYNAMIC_PATH = /^\/(?:api|naver|kakao)(?:\/|$)/i;
 
-self.addEventListener("install", event => {
-  event.waitUntil(
-    caches.open(CACHE_NAME).then(cache => cache.addAll(CORE_ASSETS)).catch(() => Promise.resolve())
-  );
-  self.skipWaiting();
+self.addEventListener('install', event => {
+  event.waitUntil((async () => {
+    try { await (await caches.open(CACHE_NAME)).addAll(CORE_ASSETS); } catch {}
+    await self.skipWaiting();
+  })());
 });
 
-self.addEventListener("activate", event => {
+self.addEventListener('activate', event => {
   event.waitUntil((async () => {
     const keys = await caches.keys();
-    await Promise.all(keys.filter(key => key !== CACHE_NAME).map(key => caches.delete(key)));
+    await Promise.all(keys.filter(key => key.startsWith('230match-v') && key !== CACHE_NAME).map(key => caches.delete(key)));
     await self.clients.claim();
   })());
 });
 
-self.addEventListener("fetch", event => {
+function canCache(response) {
+  return response && response.ok && !response.redirected &&
+    !/\b(?:private|no-store)\b/i.test(response.headers.get('Cache-Control') || '');
+}
+
+self.addEventListener('fetch', event => {
   const req = event.request;
-  if (req.method !== "GET") return;
-
+  if (req.method !== 'GET') return;
   const url = new URL(req.url);
+  // Always leave account and API requests on the network, including their offline failures.
+  if (url.origin !== self.location.origin || DYNAMIC_PATH.test(url.pathname) ||
+      req.headers.has('authorization') || req.cache === 'no-store' || req.cache === 'no-cache') return;
+  const page = req.mode === 'navigate' || url.pathname.endsWith('.html');
+  const bootstrap = url.pathname === '/assets/js/bootstrap.js';
+  if (!page && !bootstrap && url.pathname !== '/manifest.json' && !STATIC_ASSET.test(url.pathname)) return;
 
-  // HTML은 네트워크 우선
-  if (req.mode === "navigate" || url.pathname.endsWith(".html")) {
-    event.respondWith((async () => {
-      try {
-        const fresh = await fetch(req, { cache: "no-store" });
-        const cache = await caches.open(CACHE_NAME);
-        cache.put(req, fresh.clone());
-        return fresh;
-      } catch (err) {
-        const cached = await caches.match(req);
-        return cached || caches.match("./index.html");
-      }
-    })());
-    return;
-  }
-
-  // 정적 파일은 캐시 우선
   event.respondWith((async () => {
-    const cached = await caches.match(req);
-    if (cached) return cached;
-    try {
-      const fresh = await fetch(req);
-      if (fresh && fresh.ok) {
-        const cache = await caches.open(CACHE_NAME);
-        cache.put(req, fresh.clone());
+    const cache = await caches.open(CACHE_NAME);
+    async function storedFetch(options) {
+      const fresh = await fetch(req, options);
+      if (canCache(fresh)) {
+        try { await cache.put(req, fresh.clone()); } catch {}
       }
       return fresh;
-    } catch (err) {
-      return cached || Response.error();
     }
+    if (page || bootstrap) {
+      try { return await storedFetch({cache:'no-store'}); }
+      catch {
+        return (await cache.match(req)) ||
+          (page && await cache.match('./index.html')) || Response.error();
+      }
+    }
+    const previous = await cache.match(req);
+    if (previous) return previous;
+    try { return await storedFetch(); } catch { return Response.error(); }
   })());
 });
