@@ -1,6 +1,6 @@
 -- Run in a fresh restricted Cloudflare D1 MATCH_PRIVATE_DB via reviewed migrations; no production Firestore rule edits.
 CREATE TABLE IF NOT EXISTS match_alert_state (
-  tournament_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), revision INTEGER NOT NULL DEFAULT 0, snapshot TEXT NOT NULL DEFAULT '{}'
+  tournament_id TEXT PRIMARY KEY, enabled INTEGER NOT NULL DEFAULT 0 CHECK (enabled IN (0,1)), revision INTEGER NOT NULL DEFAULT 0, snapshot TEXT NOT NULL DEFAULT '{}', last_unlinked INTEGER NOT NULL DEFAULT 0
 );
 CREATE TABLE IF NOT EXISTS match_identity_links (
   tournament_id TEXT NOT NULL, division_id TEXT NOT NULL, registration_id TEXT NOT NULL, player_index INTEGER NOT NULL CHECK (player_index IN (0,1)),
@@ -21,4 +21,5 @@ CREATE TABLE IF NOT EXISTS match_alert_inbox (
 );
 CREATE INDEX IF NOT EXISTS match_alert_inbox_user ON match_alert_inbox(uid,created_at DESC);
 CREATE INDEX IF NOT EXISTS match_alert_inbox_unread ON match_alert_inbox(uid,read_at);
+CREATE INDEX IF NOT EXISTS match_alert_inbox_timeline ON match_alert_inbox(tournament_id,created_at DESC);
 CREATE INDEX IF NOT EXISTS match_alert_inbox_delivery ON match_alert_inbox(tournament_id,push_status,send_after);
