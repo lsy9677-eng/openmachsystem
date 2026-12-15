@@ -73,3 +73,30 @@ html:root body .uf-fold:not(.uf-open) > .uf-head{ margin-bottom:0 !important; pa
   }
   html:root body #view-records .uf-head.section-head > div:last-child:not(:first-child){ display:flex; gap:6px; }
 }
+
+/* 모바일: 숫자 카드·바로가기 타일을 3칸으로 압축 (설명 글은 숨김, 라벨·숫자만) */
+@media (max-width:760px){
+  html:root body #stage331OperationDashboard .stage331-metric-grid{
+    grid-template-columns:repeat(3,minmax(0,1fr)) !important;
+    gap:6px !important;
+  }
+  html:root body #stage331OperationDashboard .stage331-metric-grid > button{
+    min-height:0 !important;
+    padding:8px 8px !important;
+  }
+  html:root body #stage331OperationDashboard .stage331-metric-grid > button small{ display:none !important; }
+  html:root body #stage331OperationDashboard .stage331-metric-grid > button strong{ font-size:20px !important; line-height:1.15 !important; }
+
+  html:root body #view-home .stage3212-public-actions{
+    grid-template-columns:repeat(3,minmax(0,1fr)) !important;
+    gap:6px !important;
+  }
+  html:root body #view-home .stage3212-public-actions > button{
+    min-height:0 !important;
+    padding:10px 4px !important;
+    gap:2px !important;
+  }
+  html:root body #view-home .stage3212-public-actions > button small{ display:none !important; }
+  html:root body #view-home .stage3212-public-actions > button b{ font-size:13px !important; word-break:keep-all; }
+  html:root body #view-home .stage3212-public-actions > button span{ font-size:18px !important; }
+}
