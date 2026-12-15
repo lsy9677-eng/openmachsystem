@@ -139,7 +139,7 @@ async function receiveRegistration(env,db,uid,id) {
     kind:'registration',title:'접수 완료',body:buildAlertBody(row.tournamentName,{kind:'registration',divisionName:row.tournamentDivision}),at:now
   })));
   if(writes.length)await db.batch(writes);
-  return { recorded:true, tid:row.tournamentId };
+  return { recorded:writes.length>0, tid:row.tournamentId };
 }
 async function syncTournament(env,db,uid,tid,{setting,div}={}) {
   if(!validId(tid))throw fail(400,'대회를 선택해 주세요.');
