@@ -23,14 +23,19 @@
     ['#stage7133HomeSms', ':scope > .section-head', 'home-sms', false],
     // 시합 결과(더보기)
     ['#view-records .legacy-result-filter-card', ':scope > .section-head', 'records-filter', false],
+    // 참가 신청: 숫자 요약은 항상 보이고, 팀 명단은 눌러서 보기
+    ['#view-entry .entry-public-status-board', ':scope > .section-head', 'entry-public-list', false, ':scope > .entry-public-summary'],
+    ['#view-entry .entry-admin-manager', ':scope > .section-head', 'entry-admin-list', false, ':scope > .entry-admin-quick-summary', '[data-entry-quick-filter]'],
   ];
+  // 다른 화면에서 이 버튼을 누르면 해당 항목을 펼친 채로 이동
+  const OPEN_FROM = [['[data-today-entry-filter]', 'entry-admin-list']];
 
   let saved = {};
   try { saved = JSON.parse(localStorage.getItem(STORE) || '{}') || {}; } catch { saved = {}; }
   const persist = () => { try { localStorage.setItem(STORE, JSON.stringify(saved)); } catch {} };
 
   function apply(){
-    for (const [sel, headSel, key, defOpen] of TARGETS) {
+    for (const [sel, headSel, key, defOpen, keepSel] of TARGETS) {
       const box = document.querySelector(sel);
       if (!box) continue;
       const head = box.querySelector(headSel);
@@ -42,10 +47,20 @@
         head.setAttribute('role', 'button');
         head.setAttribute('tabindex', '0');
       }
+      if (keepSel) box.querySelectorAll(keepSel).forEach(el => el.classList.add('uf-keep'));
       const open = key in saved ? saved[key] : defOpen;
       box.classList.toggle('uf-open', open);
       head.setAttribute('aria-expanded', String(open));
     }
+  }
+
+  function setOpen(key, open){
+    saved[key] = open;
+    persist();
+    const box = document.querySelector(`.uf-fold[data-uf-key="${key}"]`);
+    if (!box) return;
+    box.classList.toggle('uf-open', open);
+    box.querySelector('.uf-head')?.setAttribute('aria-expanded', String(open));
   }
 
   function toggle(head){
@@ -60,6 +75,11 @@
 
   const INTERACTIVE = 'button, a, input, select, textarea, label, [data-portal-go]';
   document.addEventListener('click', e => {
+    // 펼침 트리거: 요약 숫자(미입금 등)를 누르면 명단을 펼침
+    for (const [sel, , key, , , openOn] of TARGETS) {
+      if (openOn && e.target.closest(openOn) && e.target.closest(sel)) setOpen(key, true);
+    }
+    for (const [trigger, key] of OPEN_FROM) if (e.target.closest(trigger)) setOpen(key, true);
     const head = e.target.closest('.uf-head');
     if (!head) return;
     const hit = e.target.closest(INTERACTIVE);
