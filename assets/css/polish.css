@@ -1,5 +1,5 @@
 /* =====================================================================
-   230MATCH polish layer v1  (2026-12-15)
+   230MATCH polish layer v1.1  (2026-12-15)
    - Impeccable "polish" 원칙: 기존 색·구조 유지, 결함만 정리
    - Emil Kowalski 모션 원칙: 눌림 피드백 scale(.97), ease-out, 300ms 이내
    - 기능(JS) 무수정.  사용법: index.html의 마지막 <link> 다음에
@@ -37,31 +37,46 @@ html:root body #homeTournamentName{
   letter-spacing:-0.02em;
 }
 
-/* ---------- 2. 부서 바로가기: 10px·29px 2줄 → 13px·40px 한 줄 가로 스크롤 ----------
+/* ---------- 2. 부서 바로가기: 10px·29px → 13px·40px 알약 버튼, 줄바꿈 배치 ----------
    기존 stage6102(42px)와 stage7012(29px)가 서로 덮어쓰던 충돌 정리.
-   글씨는 커지고, 상단 영역 높이는 오히려 줄어듦 */
+   v1의 가로 스크롤은 관리자 '더보기' 패널(문자·출력·부서 설정)이 끝에서 눌려 잘려서 폐기 →
+   버튼이 넘치면 다음 줄로 내려가고, 더보기 패널은 항상 자기 줄 전체를 씀 */
 html:root body #divisionWorkspaceBar .division-v6003-quick{
   display:flex !important;
-  flex-wrap:nowrap !important;
+  flex-wrap:wrap !important;
   gap:6px !important;
-  overflow-x:auto;
-  scroll-snap-type:x proximity;
-  scrollbar-width:none;
-  padding-bottom:2px;
-  -webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);
-          mask-image:linear-gradient(90deg,#000 88%,transparent);
+  overflow:visible !important;
 }
-html:root body #divisionWorkspaceBar .division-v6003-quick::-webkit-scrollbar{ display:none; }
-html:root body #divisionWorkspaceBar .division-v6003-quick > button{
-  flex:0 0 auto !important;
+html:root body #divisionWorkspaceBar .division-v6003-quick > button,
+html:root body #divisionWorkspaceBar .division-v6003-more > button{
+  flex:0 1 auto !important;
   width:auto !important;
+  max-width:100%;
   font-size:13px !important;
   min-height:40px !important;
-  height:40px !important;
+  height:auto !important;
   padding:0 14px !important;
   border-radius:999px !important;
-  scroll-snap-align:start;
-  white-space:nowrap;
+  white-space:nowrap !important;
+}
+html:root body #divisionWorkspaceBar .division-v6003-more{
+  flex:1 0 100% !important;
+  display:flex !important;
+  flex-wrap:wrap !important;
+  gap:6px !important;
+  width:100% !important;
+  padding-top:6px;
+  border-top:1px dashed var(--p-line);
+}
+html:root body #divisionWorkspaceBar .division-v6003-more[hidden]{ display:none !important; }
+
+/* ---------- 2-1. '참가자 입력' 떠있는 배지: 모바일에서 하단 빠른메뉴(예선·코트·대진표·경기운영·최종확정)를 가리던 문제 ----------
+   사용자가 직접 끌어서 옮긴 경우(인라인 left 지정)는 건드리지 않음 */
+@media (max-width:760px){
+  html:root body:has(#stage7124MatchdayQuickBar:not([hidden])) .stage51075-result-badge:not([style*="left"]){
+    bottom:calc(136px + env(safe-area-inset-bottom,0px)) !important;
+    top:auto !important;
+  }
 }
 
 /* ---------- 3. 글자 크기 하한 ---------- */
@@ -116,7 +131,8 @@ html body .btn:active:not(:disabled){ transform:scale(0.97); }
 
 @media (hover:hover) and (pointer:fine){
   html:root body #bracketRoundButtons .bracket-round-btn:not(.active):hover,
-  html:root body #divisionWorkspaceBar .division-v6003-quick > button:hover{
+  html:root body #divisionWorkspaceBar .division-v6003-quick > button:hover,
+  html:root body #divisionWorkspaceBar .division-v6003-more > button:hover{
     border-color:var(--p-olive) !important;
   }
 }
