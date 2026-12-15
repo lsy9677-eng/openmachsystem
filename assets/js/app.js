@@ -1,3 +1,4 @@
+import{scoreReportScope,scoreReportScopeKey,reportPhase,scoreMatchGeneration,matchingReport,playerScoreRequest}from'./player-score-reports.js?v=20261215';
 import { isDevelopment, mockAction, openSmsComposer } from './environment.js';
 import{getAuthConfig,saveAuthConfig,startAuth,signInGoogle,signOutSocial,beginExternalLogin,getExistingLoginEndpoints,signInEmail,registerEmail,sendPasswordReset,linkEmailPassword,authProviderIds,getAuthRuntime}from'./auth-engine.js?v=510127';
 import{uploadManagedImage,deleteManagedImage,managedImageUrl}from'./storage-image-engine.js?v=7133';
@@ -2758,7 +2759,14 @@ function stage340BindScorePanels(){
 }
 function stage340ResultMeta(prefix){const panel=stage340Panel(prefix);return{resultType:panel?.querySelector('[data-exception-type]')?.value||'normal'}}
 
+let playerReportReviewGuard=null;
+async function verifyPlayerReportReview(match,isPrelim){
+  if(!playerReportReviewGuard||playerReportReviewGuard.matchId!==String(match?.id)||playerReportReviewGuard.isPrelim!==isPrelim)return true;
+  try{await playerReportReviewGuard.verify();playerReportReviewGuard=null;return true;}
+  catch(e){notice(e?.message||'최신 선수 결과 제출 내역을 확인하지 못했습니다.','error');return false;}
+}
 function openResult(matchId){
+  playerReportReviewGuard=null;
   if(!requireOperator('경기 운영'))return;
   const m=findMatch(state.draw,matchId);if(!m)return;
   stage333BindQuickScoreInputs();stage340BindScorePanels();stage340ResetPanel('');
@@ -2962,6 +2970,7 @@ async function confirmResult(event){
     });
     if(!confirmed)return;
   }
+  if(!(await verifyPlayerReportReview(before,false)))return;
   autoRecovery(correcting?'확정 경기 결과 수정 전':'경기 결과 입력 전');
   const history=ensureResultChangeHistory();
   const beforeSnapshot={status:before.status||'waiting',winner:before.winner?teamText(before.winner):'',scoreA:Number(before.scoreA||0),scoreB:Number(before.scoreB||0)};
@@ -3129,6 +3138,7 @@ function assignPrelim(){
   prelimNotice(`예선 구장 ${venueSummary}에 1조부터 순서대로 배정하고 시합중·대기1·추가대기를 구성했습니다.`,'success');
 }
 function openPrelimResult(matchId){
+  playerReportReviewGuard=null;
   if(!requireOperator('경기 운영'))return;
   try{assertPrelimUnlocked('결과 입력');}catch(e){prelimNotice(e.message,'error');return;}
   const m=findPrelimMatch(state,matchId);if(!m)return;
@@ -3233,6 +3243,7 @@ async function confirmPrelimResult(event){
   const confirmed=await stage5928ConfirmPrelimResult(pendingMatch,{scoreA,scoreB,winnerId,resultTypeLabel});
   if(!confirmed)return false;
 
+  if(!(await verifyPlayerReportReview(pendingMatch,true)))return false;
   autoRecovery('예선 경기 결과 입력 전');
   const sourceCourtId=pendingMatch?.prelimCourtId||null;
   const involvedTeamIds=new Set([pendingMatch?.teamA?.id,pendingMatch?.teamB?.id].filter(Boolean));
@@ -14622,25 +14633,124 @@ function stage51022RestoreMainDraft({quiet=false}={}){
   const TYPE_LABELS={normal:'일반 경기',retired:'기권',injury:'부상',walkover:'노쇼'};
   const normalizePhone=v=>String(v||'').replace(/\D/g,'');
   const esc=v=>String(v??'').replace(/[&<>"']/g,m=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[m]));
+  let reportMine={key:'',rows:[],links:[],at:0,loading:false}, submittingReport=false;
+  const scoreScope=()=>scoreReportScope(state,currentAuthUser);
+  const scoreEnabled=()=>state?.tournament?.playerScoreReportsEnabled===true&&!tournamentReadOnlyLegacyCheck();
+  function reportRequest(scope,data){
+    return getAuthRuntime().then(runtime=>{
+      const user=runtime?.auth?.currentUser;
+      if(!scope||user?.uid!==scope.uid)throw new Error('로그인 계정이 변경되었습니다. 다시 시도해 주세요.');
+      return playerScoreRequest(user,scope,data);
+    });
+  }
+  function reportMineRefresh(onLoaded,force=false) {
+    const scope=scoreScope(),key=scoreReportScopeKey(scope);
+    if(!key||!scoreEnabled()||canOperate())return;
+    if(reportMine.key!==key)reportMine={key,rows:[],links:[],at:0,loading:false};
+    if(reportMine.loading||(!force&&Date.now()-reportMine.at<45000))return;
+    const current=reportMine;current.loading=true;current.at=Date.now();
+    reportRequest(scope,{action:'mine'}).then(payload=>{
+      if(current!==reportMine||scoreReportScopeKey(scoreScope())!==key)return;
+      current.rows=Array.isArray(payload.reports)?payload.reports:[];current.links=Array.isArray(payload.linkedRegistrationIds)?payload.linkedRegistrationIds:[];
+      onLoaded?.();
+    }).catch(()=>{}).finally(()=>{current.loading=false;});
+  }
+  function matchEligibleForReport(match,isPrelim){
+    if(!match?.teamA||!match?.teamB||match.teamA.placeholder||match.teamB.placeholder)return false;
+    if(canOperate())return true;
+    if(!scoreEnabled()||match.status==='completed'||match.completedAt||match.winner||match.winnerId)return false;
+    if(isPrelim&&state.prelim?.lock?.locked)return false;
+    if(match.status!=='playing'&&!(isPrelim?(state.prelim?.courts||[]):[...(state.prelim?.courts||[]),...(state.courts||[])]).some(c=>String(c.playing||'')===String(match.id)))return false;
+    return ownership(match.teamA).ok||ownership(match.teamB).ok;
+  }
   function ownership(team){
     if(!team)return{ok:false,reason:'missing'};
     if(canOperate())return{ok:true,reason:'operator'};
-    if(!currentAuthUser)return{ok:false,reason:'login'};
-    const uid=String(currentAuthUser.uid||'');
-    if(uid&&[team.ownerUid,team.applicationOwnerUid].some(v=>String(v||'')===uid))return{ok:true,reason:'uid'};
-
-    // 팀 객체에 ownerUid가 빠져 있어도 참가신청 registrationId가 같은 계정이면 본인 경기로 인정.
-    try{
-      const rid=String(team.registrationId||team.applicationId||'');
-      if(uid&&rid){
-        const row=(typeof simpleRegistrationRows==='function'?simpleRegistrationRows():[]).find(a=>String(a?.id||'')===rid);
-        if(row&&String(row.ownerUid||'')===uid)return{ok:true,reason:'registration_uid'};
-      }
-    }catch(_e){}
-
-    // 마지막 보조 확인은 이름+전화번호가 모두 정확히 일치하는 경우만 허용.
-    try{if(v3252ExactIdentityMatch(team))return{ok:true,reason:'name_phone'};}catch(_e){}
+    const scope=scoreScope(),uid=scope?.uid,rid=String(team.registrationId||'');
+    if(!uid||!rid||!scoreEnabled())return{ok:false,reason:'account'};
+    const ownRow=(registrationCloudRows||[]).find(row=>String(row.id)===rid&&row.ownerUid===uid&&row.tournamentId===scope.tournamentId&&row.divisionId===scope.divisionId&&row.status==='approved'&&!row.trashed&&!row.deletedToTrash&&!row.replacementPendingOwnerClaim);
+    if(String(team.ownerUid||'')===uid&&ownRow)return{ok:true,reason:'registration_uid'};
+    if(reportMine.key===scoreReportScopeKey(scope)&&reportMine.links.includes(rid))return{ok:true,reason:'verified_team_link'};
     return{ok:false,reason:'unverified'};
+  }
+  function replayMine(team){
+    const key=myMatchTeamKey(team);
+    reportMineRefresh(()=>{
+      const root=document.getElementById('myMatchResult');
+      // Only decorate the same displayed team, not a result reached by switching searches or divisions.
+      if(root?.dataset?.scoreTeam===key)decorate(team);
+      renderPublicPrelimGroups();
+    });
+  }
+  function pendingReport(match,isPrelim){
+    const scope=scoreScope();
+    return !canOperate()&&reportMine.key===scoreReportScopeKey(scope)&&matchingReport(reportMine.rows,state,isPrelim,match);
+  }
+  function reviewReportUi(){
+    const host=document.getElementById('view-operation');
+    if(!host)return;
+    let panel=document.getElementById('playerScoreReportPanel');
+    if(!canOperate()||!state?.tournament?.id){panel?.remove();return;}
+    if(!panel){
+      panel=document.createElement('section');panel.id='playerScoreReportPanel';panel.className='panel';
+      panel.innerHTML='<h3>선수 경기 결과 제출</h3><p>활성화하면 로그인한 선수는 본인 경기 점수만 제출합니다. 운영진이 확인하기 전에는 대진표나 순위가 바뀌지 않습니다.</p><div style="display:flex;gap:.5rem;flex-wrap:wrap"><label>이 대회의 결과 입력 방식 <select id="playerScoreReportMode"><option value="staff">기존 운영진만</option><option value="reports">선수 제출 후 운영진 확정</option></select></label><button class="btn btn-primary" id="playerScoreReportSave" type="button">저장</button><button type="button" id="playerScoreReportLoad" class="btn btn-secondary">선수 제출 내역 보기</button></div><p id="playerScoreReportMessage" role="status"></p><div id="playerScoreReportRows"></div>';
+      host.prepend(panel);
+    }
+    const scope=scoreScope(),key=scoreReportScopeKey(scope), mode=document.getElementById('playerScoreReportMode'),save=document.getElementById('playerScoreReportSave'),label=document.getElementById('playerScoreReportMessage'),rows=document.getElementById('playerScoreReportRows');
+    if(panel.dataset.scoreScope!==key||!mode.dataset.dirty){
+      if(panel.dataset.scoreScope!==key){rows.replaceChildren();label.textContent='';delete mode.dataset.dirty;}
+      panel.dataset.scoreScope=key;mode.value=scoreEnabled()?'reports':'staff';
+    }
+    mode.disabled=save.disabled=!isAdmin()||tournamentReadOnlyLegacyCheck();
+    mode.onchange=()=>{mode.dataset.dirty='1';};
+    save.onclick=async()=>{
+      if(!requireAdmin('선수 경기 결과 설정')||tournamentReadOnlyLegacyCheck())return;
+      const old=state.tournament.playerScoreReportsEnabled,next=mode.value==='reports',tournament=state.tournament;
+      save.disabled=true;label.textContent='저장 중…';
+      tournament.playerScoreReportsEnabled=next;
+      try { await pushStateNow(state); delete mode.dataset.dirty; if(scoreReportScopeKey(scoreScope())===key) label.textContent='저장 완료'; }
+      catch(e){if(state.tournament===tournament){if(old===undefined)delete tournament.playerScoreReportsEnabled;else tournament.playerScoreReportsEnabled=old;label.textContent='저장 실패: '+e.message;}}
+      finally{reviewReportUi();}
+    };
+    document.getElementById('playerScoreReportLoad').onclick=async event=>{
+      if(!canOperate()||!scope)return notice('운영진 로그인이 필요합니다.','error');
+      const button=event.currentTarget;button.disabled=true;label.textContent='제출 내역 확인 중…';rows.replaceChildren();
+      try{
+        const {reports=[]}=await reportRequest(scope,{action:'review'});
+        if(scoreReportScopeKey(scoreScope())!==key)return;
+        label.textContent=reports.length?'선수 제출 '+reports.length+'건 · 확인 후 공식 반영해 주세요.':'확인을 기다리는 경기 결과가 없습니다.';
+        for(const report of reports){
+          const isPrelim=report.phase==='prelim';
+          const match=matchById(report.matchId,isPrelim);
+          if(!match||!matchEligibleForReport(match,isPrelim)||!matchingReport([report],state,isPrelim,match))continue;
+          const card=document.createElement('div');card.style.cssText='display:flex;align-items:center;gap:.5rem;justify-content:space-between;margin:.35rem 0';
+          const detail=document.createElement('span');detail.textContent=(isPrelim?'예선':'본선')+' · '+portalTeam(match.teamA)+' '+report.scoreA+' : '+report.scoreB+' '+portalTeam(match.teamB);
+          const apply=document.createElement('button');apply.type='button';apply.className='btn btn-primary btn-small';apply.textContent='결과 확인';
+          apply.onclick=()=>{
+            if(!canOperate()||scoreReportScopeKey(scoreScope())!==key)return;
+            const current=matchById(report.matchId,isPrelim);
+            if(!current||current.status==='completed'||current.winner||!matchingReport([report],state,isPrelim,current))return notice('경기 정보가 변경됐습니다. 제출 내역을 다시 확인해 주세요.','error');
+            if(isPrelim)openPrelimResult(current.id);else openResult(current.id);
+            const dialog=document.getElementById(isPrelim?'prelimResultDialog':'resultDialog');
+            if(!dialog?.open)return;
+            const prefix=isPrelim?'prelim':'';
+            stage333PrepareScoreInputs(prefix,{scoreA:report.scoreA,scoreB:report.scoreB,completed:true});
+            const winner=document.getElementById(isPrelim?'prelimWinnerSelect':'winnerSelect');
+            if(winner)winner.value=report.scoreA>report.scoreB?current.teamA.id:current.teamB.id;
+            stage340UpdatePreview(prefix);
+            playerReportReviewGuard={matchId:String(current.id),isPrelim,verify:async()=>{
+              if(!canOperate()||scoreReportScopeKey(scoreScope())!==key)throw new Error('대회 또는 로그인 계정이 변경되었습니다.');
+              const latest=matchById(report.matchId,isPrelim);
+              if(!latest||latest.status==='completed'||latest.winner||!matchingReport([report],state,isPrelim,latest))throw new Error('경기 정보가 변경되었습니다. 제출 내역을 다시 확인해 주세요.');
+              const data=await reportRequest(scope,{action:'review'});
+              if(scoreReportScopeKey(scoreScope())!==key||matchById(report.matchId,isPrelim)!==latest||!matchingReport(data.reports,state,isPrelim,latest))throw new Error('서버 경기 정보가 먼저 변경됐습니다. 제출 내역을 다시 불러와 주세요.');
+            }};
+          };
+          card.append(detail,apply);rows.append(card);
+        }
+      }catch(e){if(scoreReportScopeKey(scoreScope())===key)label.textContent=e.message;}
+      finally{button.disabled=false;}
+    };
   }
   function matchById(id,isPrelim){return isPrelim?findPrelimMatch(state,id):findMatch(state.draw,id)}
   function scoreLabel(match){
@@ -14651,7 +14761,7 @@ function stage51022RestoreMainDraft({quiet=false}={}){
   function decorate(team){
     const root=document.getElementById('myMatchResult');if(!root)return;
     const own=ownership(team);
-    const teamKey=myMatchTeamKey(team);
+    const teamKey=myMatchTeamKey(team);root.dataset.scoreTeam=teamKey;
     const prelim=(state.prelim?.matches||[]).filter(m=>myMatchContainsTeam(m,team)).sort((a,b)=>Number(a.matchNo||0)-Number(b.matchNo||0));
     const main=portalMainMatches().filter(m=>myMatchContainsTeam(m,team)).sort((a,b)=>{const ar=Number(String(a.id||'').match(/^r(\d+)_/)?.[1]||0),br=Number(String(b.id||'').match(/^r(\d+)_/)?.[1]||0);return br-ar;});
     const sections=[...root.querySelectorAll('.my-match-section')];
@@ -14665,12 +14775,12 @@ function stage51022RestoreMainDraft({quiet=false}={}){
           const score=card.querySelector('.my-match-score');
           (score||card).insertAdjacentHTML(score?'beforeend':'beforeend',`<span class="stage3560-result-type">${esc(special)}</span>`);
         }
-        const eligible=own.ok&&match.teamA&&match.teamB&&!match.teamA.placeholder&&!match.teamB.placeholder;
+        const eligible=own.ok&&matchEligibleForReport(match,isPrelim);
         if(eligible&&!card.querySelector('[data-player-result-open]')){
           const button=document.createElement('button');
           button.type='button';button.className='btn btn-primary btn-small stage3560-result-button';
           button.dataset.playerResultOpen=match.id;button.dataset.playerResultPrelim=isPrelim?'1':'0';button.dataset.playerResultTeam=teamKey;
-          button.textContent=match.status==='completed'?'결과 수정':'결과 입력';
+          button.textContent=match.status==='completed'?'결과 수정':canOperate()?'결과 입력':'내 경기 결과 제출';
           if(match.status==='completed'){
             const safety=playerResultCorrectionSafety(match,isPrelim);
             button.title=safety.ok?(safety.warning||'본인 경기 결과를 수정할 수 있습니다.'):(safety.message||'현재 수정할 수 없습니다.');
@@ -14678,10 +14788,12 @@ function stage51022RestoreMainDraft({quiet=false}={}){
           }
           card.appendChild(button);
         }
+        const action=card.querySelector('[data-player-result-open]');
+        if(action&&!canOperate()&&pendingReport(match,isPrelim)){action.disabled=true;action.textContent='운영진 확인 대기';}
       });
     });
     if(!own.ok&&currentAuthUser&&!root.querySelector('.stage3560-verify-note')){
-      root.insertAdjacentHTML('beforeend','<div class="stage3560-verify-note">경기 조회는 가능하지만 결과 입력은 등록 전화번호 또는 참가 신청 계정이 확인된 본인 팀에서만 가능합니다.</div>');
+      root.insertAdjacentHTML('beforeend','<div class="stage3560-verify-note">선수 결과는 기능이 켜진 대회에서 참가 신청 계정 또는 운영진이 연결한 본인 계정으로 로그인해 제출할 수 있습니다.</div>');
     }
   }
   function installDialog(){
@@ -14692,13 +14804,16 @@ function stage51022RestoreMainDraft({quiet=false}={}){
   }
   function open(id,isPrelim){
     installDialog();const match=matchById(id,isPrelim);if(!match)return notice('경기 정보를 찾을 수 없습니다.','error');
-    const ownA=ownership(match.teamA),ownB=ownership(match.teamB);if(!ownA.ok&&!ownB.ok)return notice('본인 인증된 경기만 결과를 입력할 수 있습니다.','error');
+    if(!matchEligibleForReport(match,isPrelim))return notice('운영진이 허용한 진행 중인 본인 경기만 결과를 제출할 수 있습니다.','error');
+    if(pendingReport(match,isPrelim))return notice('결과는 이미 제출되었습니다. 운영진 확인을 기다려 주세요.','info');
     document.getElementById('stage3560MatchId').value=id;document.getElementById('stage3560IsPrelim').value=isPrelim?'1':'0';
     document.getElementById('stage3560Title').textContent=match.status==='completed'?'경기 결과 수정':'경기 결과 입력';
     document.getElementById('stage3560MatchInfo').textContent=`${isPrelim?myMatchRoundLabel(match,true):myMatchRoundLabel(match,false)} · ${myMatchPlacement(match).label}`;
     document.getElementById('stage3560TeamA').textContent=portalTeam(match.teamA);document.getElementById('stage3560TeamB').textContent=portalTeam(match.teamB);
     document.getElementById('stage3560ScoreA').value=match.status==='completed'?Number(match.scoreA??''):'';document.getElementById('stage3560ScoreB').value=match.status==='completed'?Number(match.scoreB??''):'';
-    document.getElementById('stage3560Type').value=match.resultType||'normal';document.getElementById('stage3560WinnerSide').value=Number(match.scoreA)>Number(match.scoreB)?'A':Number(match.scoreB)>Number(match.scoreA)?'B':'';
+    const resultType=document.getElementById('stage3560Type');resultType.value=canOperate()?(match.resultType||'normal'):'normal';resultType.closest('label').hidden=!canOperate();
+    document.querySelector('#stage3560ResultForm button[type="submit"]').textContent=canOperate()?'결과 저장':'운영진에 제출';
+    document.getElementById('stage3560WinnerSide').value=Number(match.scoreA)>Number(match.scoreB)?'A':Number(match.scoreB)>Number(match.scoreA)?'B':'';
     syncDialog();document.getElementById('stage3560ResultDialog').showModal();
   }
   window.__openPlayerSelfResult=(id,isPrelim=false)=>open(String(id||''),Boolean(isPrelim));
@@ -14832,79 +14947,36 @@ function stage51022RestoreMainDraft({quiet=false}={}){
     return{ok:true,warning:''};
   }
 
-  function stage51073RemoteMatch(remote,id,isPrelim){
-    try{return isPrelim?findPrelimMatch(remote,id):findMatch(remote?.draw,id)}catch(_e){return null}
-  }
-  function stage51073SameResult(match,scoreA,scoreB,winnerId){
-    if(!match)return false;
-    const done=match.status==='completed'||Boolean(match.winner)||Boolean(match.winnerId);
-    if(!done)return false;
-    const remoteWinner=String(match.winner?.id||match.winnerId||'');
-    return Number(match.scoreA)===Number(scoreA)&&Number(match.scoreB)===Number(scoreB)&&remoteWinner===String(winnerId||'');
-  }
-  async function stage51073RefreshBeforePlayerWrite(id,isPrelim){
-    if(canOperate())return matchById(id,isPrelim);
-    try{
-      await connectCloudSync();
-      const remote=await pullStateNow();
-      if(!remote||typeof remote!=='object')return matchById(id,isPrelim);
-      const rm=stage51073RemoteMatch(remote,id,isPrelim);
-      if(!rm)return matchById(id,isPrelim);
-      // 참가자 기기는 쓰기 직전에 최신 운영상태를 먼저 받아 전체 상태 덮어쓰기 위험을 줄인다.
-      applySynchronizedState(remote,'참가자 결과 입력 직전 최신화');
-      return matchById(id,isPrelim);
-    }catch(error){
-      console.warn('[5.10.73] player result preflight pull warning',error);
-      return matchById(id,isPrelim);
-    }
-  }
-  async function stage51073PushOfficialPlayerResult(reason='참가자 경기 결과'){
-    if(canOperate()){
-      await stage5526PushCriticalState(reason);
-      return true;
-    }
-    let lastError=null;
-    for(let attempt=0;attempt<2;attempt++){
-      try{
-        if(attempt>0)await connectCloudSync();
-        try{await prepareCriticalCloudWrite();}catch(_e){}
-        await pushStateNow(state);
-        return true;
-      }catch(error){
-        lastError=error;
-        console.warn(`[5.10.73] player official result push attempt ${attempt+1} failed`,error);
-        if(attempt===0)await new Promise(resolve=>setTimeout(resolve,650));
-      }
-    }
-    throw lastError||new Error('클라우드 결과 저장 실패');
-  }
-  async function stage51073RemoteConfirmsResult(id,isPrelim,scoreA,scoreB,winnerId){
-    try{
-      await connectCloudSync();
-      const remote=await pullStateNow();
-      return stage51073SameResult(stage51073RemoteMatch(remote,id,isPrelim),scoreA,scoreB,winnerId);
-    }catch(_e){return false}
-  }
-
   async function submit(event){
     event.preventDefault();const id=document.getElementById('stage3560MatchId').value;const isPrelim=document.getElementById('stage3560IsPrelim').value==='1';let match=matchById(id,isPrelim);if(!match)return notice('경기 정보를 찾을 수 없습니다.','error');
-    if(!ownership(match.teamA).ok&&!ownership(match.teamB).ok)return notice('본인 인증된 경기만 결과를 입력할 수 있습니다.','error');
+    if(!matchEligibleForReport(match,isPrelim))return notice('운영진이 허용한 진행 중인 본인 경기만 결과를 제출할 수 있습니다.','error');
     const type=document.getElementById('stage3560Type').value||'normal';let scoreA=Number(document.getElementById('stage3560ScoreA').value),scoreB=Number(document.getElementById('stage3560ScoreB').value);let side=document.getElementById('stage3560WinnerSide').value;
     if(type!=='normal'){
       if(!side)return notice(`${TYPE_LABELS[type]} 처리할 승리팀을 선택하세요.`,'error');scoreA=side==='A'?6:0;scoreB=side==='B'?6:0;
     }
     if(!Number.isInteger(scoreA)||!Number.isInteger(scoreB)||scoreA<0||scoreB<0||scoreA>6||scoreB>6||scoreA===scoreB||!((scoreA===6&&scoreB<=5)||(scoreB===6&&scoreA<=5)))return notice('한 팀은 6점, 상대팀은 0~5점으로 입력하세요.','error');
     if(!canOperate()){
-      const refreshed=await stage51073RefreshBeforePlayerWrite(id,isPrelim);
-      if(!refreshed)return notice('최신 경기 정보를 확인하지 못했습니다. 잠시 후 다시 시도하세요.','error');
-      match=refreshed;
-      if(!ownership(match.teamA).ok&&!ownership(match.teamB).ok)return notice('최신 상태에서 본인 경기 확인이 되지 않습니다. 관리자에게 알려주세요.','error');
+      if(submittingReport)return;
+      const scope=scoreScope(),key=scoreReportScopeKey(scope);
+      const a=document.getElementById('stage3560ScoreA').value,b=document.getElementById('stage3560ScoreB').value;
+      if(!a||!b||type!=='normal')return notice('일반 경기 점수를 모두 입력해 주세요. 기권·부상 등은 운영진에게 알려주세요.','error');
+      if(!confirm(portalTeam(match.teamA)+' '+scoreA+' : '+scoreB+' '+portalTeam(match.teamB)+'\n\n이 점수를 운영진에게 제출할까요?'))return;
+      const action=event.target.querySelector('button[type="submit"]');submittingReport=true;if(action)action.disabled=true;
+      try{
+        const payload={action:'submit',phase:reportPhase(isPrelim),matchId:id,teamAId:String(match.teamA.id),teamBId:String(match.teamB.id),scoreA,scoreB};
+        await reportRequest(scope,payload);
+        if(scoreReportScopeKey(scoreScope())!==key)return;
+        if(reportMine.key!==key)reportMine={key,rows:[],links:[],at:0,loading:false};
+        reportMine.rows.unshift({...payload,generation:scoreMatchGeneration(state,isPrelim,match)});
+        document.getElementById('stage3560ResultDialog')?.close();
+        const cards=document.querySelectorAll('[data-player-result-open]');
+        cards.forEach(btn=>{if(btn.dataset.playerResultOpen===id&&(btn.dataset.playerResultPrelim==='1')===isPrelim){btn.disabled=true;btn.textContent='운영진 확인 대기';}});
+        notice('결과를 제출했습니다. 운영진이 확정하면 대진표에 반영됩니다.','success');
+      }catch(e){notice('결과 제출 실패: '+e.message,'error');}
+      finally{submittingReport=false;if(action)action.disabled=false;}
+      return;
     }
     const winnerId=scoreA>scoreB?match.teamA.id:match.teamB.id;const correcting=match.status==='completed';
-    if(correcting&&stage51073SameResult(match,scoreA,scoreB,winnerId)){
-      document.getElementById('stage3560ResultDialog')?.close();
-      return notice('이미 동일한 경기 결과가 공식 반영되어 있습니다.','success');
-    }
     const safety=correcting?playerResultCorrectionSafety(match,isPrelim):{ok:true,warning:''};
     if(!safety.ok)return notice(safety.message||'현재 이 경기 결과는 참가자가 수정할 수 없습니다.','error');
     const summary=`${portalTeam(match.teamA)} ${scoreA} : ${scoreB} ${portalTeam(match.teamB)}${type!=='normal'?` · ${TYPE_LABELS[type]}`:''}`;
@@ -14920,7 +14992,6 @@ function stage51022RestoreMainDraft({quiet=false}={}){
       if(!confirmed)return;
     }
     try{
-      const stage51073BeforeState=!canOperate()?structuredClone(state):null;
       autoRecovery(correcting?'선수 경기 결과 수정 전':'선수 경기 결과 입력 전');
       let saved;
       if(isPrelim){
@@ -14938,34 +15009,19 @@ function stage51022RestoreMainDraft({quiet=false}={}){
       saved.enteredByPlayer=!canOperate();saved.enteredByOperator=canOperate();saved.enteredByUid=currentAuthUser?.uid||'';saved.enteredByName=authUserLabel();saved.enteredAt=new Date().toISOString();recordAudit(saved,isPrelim,correcting);
       const playerFinal=!isPrelim&&!match.nextMatchId;
       commit(`${playerFinal?'결승 결과 확정':'선수 결과 '+(correcting?'수정':'입력')} · ${saved.id} · ${saved.scoreA}:${saved.scoreB}${type!=='normal'?` · ${TYPE_LABELS[type]}`:''}`);
-      if(!canOperate()){
-        let pushed=false;
-        try{pushed=await stage51073PushOfficialPlayerResult(playerFinal?'참가자 결승 결과':'참가자 경기 결과')}catch(pushError){
-          console.error('[5.10.73] participant official result push failed',pushError);
-          pushed=await stage51073RemoteConfirmsResult(id,isPrelim,scoreA,scoreB,winnerId);
-          if(!pushed&&stage51073BeforeState){
-            state=stage51073BeforeState;
-            safePersistState('참가자 결과 클라우드 저장 실패 복원');
-            renderCommittedState6400();
-            throw new Error('서버에 결과를 저장하지 못했습니다. 결과는 확정되지 않았습니다. 네트워크 확인 후 다시 입력하세요.');
-          }
-        }
-        if(!pushed)throw new Error('서버 결과 저장 상태를 확인하지 못했습니다. 다시 시도하세요.');
-      }
       if(playerFinal){
         if(canOperate())await stage5526PushCriticalState('결승 결과');
         const completionReport=finalizeTournamentCompletion(state);
         if(completionReport.completed){
           withTournamentWriteBypass(()=>commit(`대회 자동 종료 확정 · 우승 ${teamText(completionReport.champion)}`));
-          if(canOperate())await stage5526PushCriticalState('대회 종료 확정',{allowClosed:true});
-          else await stage51073PushOfficialPlayerResult('참가자 결승·대회 종료 확정');
+          await stage5526PushCriticalState('대회 종료 확정',{allowClosed:true});
           applyTournamentReadOnlyUi();
         }
       }
       document.getElementById('stage3560ResultDialog').close();renderPortalViews();setTimeout(v3252AutoMyMatch,80);notice(`경기 결과가 ${correcting?'수정':'공식 확정'}되었습니다.${!canOperate()?' · 관리자 기록에도 남았습니다.':''}`,'success');
     }catch(error){console.error('[35.6.0] player result failed',error);notice(`결과 저장 실패: ${error?.message||error}`,'error')}
   }
-  const originalRender=renderMyMatchTeam;renderMyMatchTeam=function(team){originalRender.apply(this,arguments);setTimeout(()=>decorate(team),0)};
+  const originalRender=renderMyMatchTeam;renderMyMatchTeam=function(team){originalRender.apply(this,arguments);setTimeout(()=>{decorate(team);replayMine(team);},0)};
   const originalPublic=renderPublicPrelimGroups;renderPublicPrelimGroups=function(){
     originalPublic.apply(this,arguments);
     const matchMap=new Map((state.prelim?.matches||[]).map(m=>[String(m?.id||''),m]));
@@ -14978,16 +15034,15 @@ function stage51022RestoreMainDraft({quiet=false}={}){
         node.querySelector('.public-match-result')?.insertAdjacentHTML('beforeend',`<span class="stage3560-result-type">${esc(label)}</span>`);
       }
 
-      const resolved=Boolean(m.teamA&&m.teamB&&!m.teamA.placeholder&&!m.teamB.placeholder);
-      const ownA=ownership(m.teamA),ownB=ownership(m.teamB);
-      const eligible=resolved&&(canOperate()||ownA.ok||ownB.ok);
+      const eligible=matchEligibleForReport(m,true);
       if(eligible&&!node.querySelector('[data-player-result-open]')){
         const button=document.createElement('button');
         button.type='button';
         button.className='btn btn-primary btn-small stage3560-public-prelim-result';
         button.dataset.playerResultOpen=String(m.id||'');
         button.dataset.playerResultPrelim='1';
-        button.textContent=m.status==='completed'?(canOperate()?'결과 수정':'내 경기 결과 수정'):(canOperate()?'결과 입력':'내 경기 결과 입력');
+        button.textContent=m.status==='completed'?'결과 수정':canOperate()?'결과 입력':'내 경기 결과 제출';
+        if(pendingReport(m,true)){button.disabled=true;button.textContent='운영진 확인 대기';}
 
         if(m.status==='completed'){
           const safety=playerResultCorrectionSafety(m,true);
@@ -15000,6 +15055,8 @@ function stage51022RestoreMainDraft({quiet=false}={}){
       }
     });
 
+    reviewReportUi();
+    reportMineRefresh(()=>renderPublicPrelimGroups());
     const root=document.getElementById('publicPrelimGroupGrid');
     if(root&&!document.getElementById('stage51030PrelimResultGuide')){
       const guide=document.createElement('div');
@@ -15008,15 +15065,15 @@ function stage51022RestoreMainDraft({quiet=false}={}){
       guide.textContent=canOperate()
         ?'관리자·진행자는 예선 현황에서 모든 경기 결과를 바로 입력·수정할 수 있습니다.'
         :currentAuthUser
-          ?'로그인된 본인 경기에는 “내 경기 결과 입력” 버튼이 표시됩니다.'
-          :'로그인하면 본인 예선 경기에서 직접 결과를 입력할 수 있습니다.';
+          ?'이 대회에서 선수 제출을 허용한 경우 본인의 진행 중인 경기 결과를 제출할 수 있습니다.'
+          :'선수 제출을 허용한 대회에서는 로그인 후 본인 경기 결과를 제출할 수 있습니다.';
       root.parentElement?.insertBefore(guide,root);
     }else if(document.getElementById('stage51030PrelimResultGuide')){
       document.getElementById('stage51030PrelimResultGuide').textContent=canOperate()
         ?'관리자·진행자는 예선 현황에서 모든 경기 결과를 바로 입력·수정할 수 있습니다.'
         :currentAuthUser
-          ?'로그인된 본인 경기에는 “내 경기 결과 입력” 버튼이 표시됩니다.'
-          :'로그인하면 본인 예선 경기에서 직접 결과를 입력할 수 있습니다.';
+          ?'이 대회에서 선수 제출을 허용한 경우 본인의 진행 중인 경기 결과를 제출할 수 있습니다.'
+          :'선수 제출을 허용한 대회에서는 로그인 후 본인 경기 결과를 제출할 수 있습니다.';
     }
   };
   document.addEventListener('click',event=>{
@@ -23166,7 +23223,7 @@ console.info('[230MATCH] 5.10.71 ready · field bracket HQ PNG capture fix');
     if(newest)lastNewestId=newest;
     initialized=true;
     const recent30=list.filter(r=>Date.now()-new Date(r.at||0).getTime()<=30*60*1000).length;
-    panel.innerHTML=`<div class="stage51073-audit-head"><div><strong>참가자 직접 입력 결과</strong><span>입력 즉시 공식 반영 · 관리자 확인용 기록</span></div><b>${recent30?`최근 30분 ${recent30}건`:'최근 입력 없음'}</b></div><div class="stage51073-audit-list">${list.length?list.slice(0,10).map(r=>`<div class="stage51073-audit-row"><span class="kind">${r.isPrelim?'예선':'본선'}</span><span class="main"><strong>${esc(r.teamA||'')} <em>${Number(r.scoreA)} : ${Number(r.scoreB)}</em> ${esc(r.teamB||'')}</strong><small>${esc(r.enteredByName||'참가자')} · ${r.corrected?'결과 수정':'결과 입력'}${r.resultTypeLabel&&r.resultTypeLabel!=='일반 경기'?` · ${esc(r.resultTypeLabel)}`:''}</small></span><time>${r.at?new Date(r.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):''}</time></div>`).join(''):'<div class="stage51073-empty">참가자가 직접 입력한 결과가 아직 없습니다.</div>'}</div>`;
+    panel.innerHTML=`<div class="stage51073-audit-head"><div><strong>참가자 직접 입력 결과</strong><span>기존 확정 결과 기록</span></div><b>${recent30?`최근 30분 ${recent30}건`:'최근 입력 없음'}</b></div><div class="stage51073-audit-list">${list.length?list.slice(0,10).map(r=>`<div class="stage51073-audit-row"><span class="kind">${r.isPrelim?'예선':'본선'}</span><span class="main"><strong>${esc(r.teamA||'')} <em>${Number(r.scoreA)} : ${Number(r.scoreB)}</em> ${esc(r.teamB||'')}</strong><small>${esc(r.enteredByName||'참가자')} · ${r.corrected?'결과 수정':'결과 입력'}${r.resultTypeLabel&&r.resultTypeLabel!=='일반 경기'?` · ${esc(r.resultTypeLabel)}`:''}</small></span><time>${r.at?new Date(r.at).toLocaleTimeString('ko-KR',{hour:'2-digit',minute:'2-digit'}):''}</time></div>`).join(''):'<div class="stage51073-empty">참가자가 직접 입력한 결과가 아직 없습니다.</div>'}</div>`;
   }
   if(!document.getElementById('stage51073PlayerResultAuditStyle')){
     const st=document.createElement('style');st.id='stage51073PlayerResultAuditStyle';st.textContent=`
