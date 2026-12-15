@@ -50,5 +50,6 @@ test('identical retries differ from conflicts; UI status follows assignment/gene
  const row={...input,generation:currentGeneration(w,'prelim',m)};
  assert.equal(matchingReport([row],w,true,m),row);
  assert.equal(matchingReport([row],w,true,{...m,startedAt:'2026-12-15T03:01:00Z'}),undefined);
+ assert.equal(matchingReport([row],w,true,{...m,teamA:{...m.teamA,players:[{name:'New Player'}]}}),undefined);
  assert.notEqual(scoreReportScopeKey({tournamentId:'T1',divisionId:'D1',uid:'one'}),scoreReportScopeKey({tournamentId:'T1',divisionId:'D1',uid:'two'}));
 });
