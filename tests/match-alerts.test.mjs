@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureMatchAlertState, matchAlertEvents, privateRecipients } from '../functions/_lib/match-alert-model.js';
-import { onRequest, canManageAlertScope } from '../functions/api/match-alerts.js';
+import { onRequest, canManageAlertScope, drainMatchAlerts } from '../functions/api/match-alerts.js';
 
 const row = (match={}) => ({id:'m1',teamA:{id:'t1'},teamB:{id:'t2'},status:'ready',...match});
 function fixture(){
@@ -56,4 +56,82 @@ test('scoped operator writes are limited to a valid tournament and division gran
   delete g.expiresAt;g.scope='tournament';
   assert.equal(canManageAlertScope(w,g.uid,'tid','division1','configure'),true);
   g.permissions=[];assert.equal(canManageAlertScope(w,g.uid,'tid','division1','link'),false);
+});
+
+test('inbox, read state and device unlink stay bound to the authenticated UID', async t => {
+  let DatabaseSync;try{({DatabaseSync}=await import('node:sqlite'));}catch{return t.skip('node:sqlite not available');}
+  const { readFileSync }=await import('node:fs');
+  const sqlite=new DatabaseSync(':memory:');
+  sqlite.exec(readFileSync(new URL('../tools/match-private-db/001-alerts-and-identities.sql',import.meta.url),'utf8'));
+  const add=sqlite.prepare('INSERT INTO match_alert_inbox(id,uid,tournament_id,division_id,kind,title,body,created_at,send_after) VALUES (?,?,?,?,?,?,?,?,?)');
+  add.run('a'.repeat(64),'alice','t','d','wait','My own wait','Court 1',1000,1000);
+  add.run('b'.repeat(64),'bob','t','d','start','Another team','Court 2',2000,2000);
+  const token='token-not-real-00000000000000000000000000000000';
+  sqlite.prepare('INSERT INTO match_alert_devices(token,uid,updated_at) VALUES(?,?,?)').run(token,'bob',1234);
+  let calls=0;
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    calls++;
+    assert.match(url,/identitytoolkit\.googleapis\.com/);
+    const {idToken}=JSON.parse(options.body);
+    if(idToken==='alice-token-padded-0000000000')return Response.json({users:[{localId:'alice'}]});
+    return Response.json({}, {status:401});
+  });
+  const db={prepare(sql){const statement=sqlite.prepare(sql);return{bind(...args){return {
+    all:async()=>({results:statement.all(...args)}),first:async()=>statement.get(...args)||null,run:async()=>{
+      const r=statement.run(...args);return{meta:{changes:r.changes}};
+    }
+  };}};}};
+  const env={MATCH_ALERTS_ENABLED:'true',MATCH_PRIVATE_DB:db,FIREBASE_PROJECT_ID:'open-match-manager',MATCH_FIREBASE_WEB_API_KEY:'test'};
+  const invoke=(body)=>onRequest({request:new Request('https://tennis230.pages.dev/api/match-alerts',{
+    method:'POST',headers:{authorization:'Bearer alice-token-padded-0000000000','content-type':'application/json'},body:JSON.stringify(body)
+  }),env});
+  const my=(await (await invoke({action:'inbox',uid:'bob'})).json());
+  assert.equal(my.items.length,1);assert.equal(my.items[0].title,'My own wait');assert.equal(my.unread,1);
+  assert.equal((await invoke({action:'read',id:'b'.repeat(64)})).status,200);
+  assert.equal(sqlite.prepare('SELECT read_at FROM match_alert_inbox WHERE uid=?').get('bob').read_at,null);
+  await invoke({action:'read',id:'a'.repeat(64)});
+  assert.ok(sqlite.prepare('SELECT read_at FROM match_alert_inbox WHERE uid=?').get('alice').read_at);
+  await invoke({action:'disable-device',token});
+  assert.equal(sqlite.prepare('SELECT uid FROM match_alert_devices WHERE token=?').get(token).uid,'bob');
+  assert.equal(calls,4);
+});
+
+test('bounded outbox drains bulk events across passes and retires unknown expired leases', async t=>{
+  let DatabaseSync;try{({DatabaseSync}=await import('node:sqlite'));}catch{return t.skip('node:sqlite not available');}
+  const { readFileSync }=await import('node:fs');
+  const { generateKeyPairSync }=await import('node:crypto');
+  const sqlite=new DatabaseSync(':memory:');
+  sqlite.exec(readFileSync(new URL('../tools/match-private-db/001-alerts-and-identities.sql',import.meta.url),'utf8'));
+  const db={prepare(sql){const statement=sqlite.prepare(sql);return{bind(...args){return {
+    all:async()=>({results:statement.all(...args)}),first:async()=>statement.get(...args)||null,run:async()=>{
+      const r=statement.run(...args);return{meta:{changes:r.changes}};
+    }
+  };}};},async batch(stmts){return Promise.all(stmts.map(x=>x.run()));}};
+  sqlite.prepare("INSERT INTO match_alert_state(tournament_id,enabled,revision) VALUES ('fixture',1,1)").run();
+  const add=sqlite.prepare('INSERT INTO match_alert_inbox(id,uid,tournament_id,division_id,kind,title,body,created_at,send_after) VALUES (?,?,?,?,?,?,?,?,?)');
+  const device=sqlite.prepare('INSERT INTO match_alert_devices(token,uid,updated_at) VALUES(?,?,?)');
+  const now=Date.now()-100;
+  for(let i=0;i<25;i++){add.run('id'+i,'user'+i,'fixture','d','start','제목','팀 전용 내용',now,now);device.run('token-'+i,'user'+i,now);}
+  sqlite.prepare("UPDATE match_alert_inbox SET push_status='sending',lease_until=? WHERE id='id0'").run(now);
+  const {privateKey}=generateKeyPairSync('rsa',{modulusLength:2048,privateKeyEncoding:{type:'pkcs8',format:'pem'},publicKeyEncoding:{type:'spki',format:'pem'}});
+  const env={MATCH_ALERTS_ENABLED:'true',FIREBASE_PROJECT_ID:'test-230match',FIREBASE_CLIENT_EMAIL:'test@example.test',FIREBASE_PRIVATE_KEY:privateKey};
+  const pushed=new Set();
+  t.mock.method(globalThis,'fetch',async (url,options)=>{
+    if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'synthetic-mock'});
+    assert.match(url,/fcm\.googleapis\.com/);
+    const data=JSON.parse(options.body).message;
+    assert.equal(data.notification,undefined);
+    assert.equal(data.data.body,'앱에서 새 알림을 확인하세요.');
+    assert.equal(pushed.has(data.token),false);
+    pushed.add(data.token);return Response.json({name:'accepted'});
+  });
+  const first=await drainMatchAlerts(env,db,'fixture',{limit:16,tokenBudget:8});
+  assert.equal(first.attempts,8);
+  assert.equal(first.hasMoreReady,true);
+  while(pushed.size<24){const next=await drainMatchAlerts(env,db,'fixture',{limit:16,tokenBudget:8});assert.ok(next.attempts);}
+  assert.equal(pushed.size,24);
+  assert.equal(sqlite.prepare("SELECT push_status FROM match_alert_inbox WHERE id='id0'").get().push_status,'delivery_uncertain');
+  const again=await drainMatchAlerts(env,db,'fixture');
+  assert.equal(again.attempts,0);
+  assert.equal(pushed.has('token-0'),false);
 });
