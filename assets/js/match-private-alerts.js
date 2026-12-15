@@ -10,7 +10,7 @@ const save=x=>{try{x?localStorage.setItem(STORAGE,JSON.stringify(x)):localStorag
 async function ask(runtime,action,body={}){
   if(isDevelopment)return{available:false};
   const user=runtime?.auth?.currentUser;if(!user)throw new Error('먼저 로그인해 주세요.');
-  const response=await fetch(URL,{method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+await user.getIdToken()},body:JSON.stringify({action,...body}),credentials:'same-origin'});
+  const response=await fetch(URL,{signal:AbortSignal.timeout(20_000),method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+await user.getIdToken()},body:JSON.stringify({action,...body}),credentials:'same-origin'});
   const data=await response.json().catch(()=>({}));
   if(!response.ok)throw new Error(data.error||'알림을 불러오지 못했습니다.');
   return data;
@@ -57,7 +57,8 @@ async function disable(runtime,{logout=false}={}){
 export async function logoutMatchAlerts(runtime){
   logoutGeneration++;currentUid='';available=false;
   if(ui){ui.button.hidden=true;ui.dialog.close();ui.list.replaceChildren();}
-  await disable(runtime,{logout:true});
+  // Even a disconnected server must not trap the user in the login session.
+  await Promise.race([disable(runtime,{logout:true}),new Promise(resolve=>setTimeout(resolve,3200))]);
 }
 function qs(sel,root=document){return root.querySelector(sel);}
 function el(tag,txt){const n=document.createElement(tag);if(txt)n.textContent=txt;return n;}
@@ -82,7 +83,7 @@ function mount(){
   #matchPrivateAlertsDialog input{font:inherit;max-width:100%;min-height:34px}
   `;document.head.append(style);}
   const btn=makeButton('🔔 내 알림');btn.id='matchPrivateAlertsBtn';btn.hidden=true;
-  const container=qs('#socialLoginBtn')?.parentElement||qs('header .topbar-actions')||qs('header')||qs('main')||document.body;
+  const container=qs('#openSocialLoginBtn')?.parentElement||qs('header .top-actions')||qs('header')||qs('main')||document.body;
   container.append(btn);
   const dialog=el('dialog');dialog.id='matchPrivateAlertsDialog';dialog.setAttribute('aria-labelledby','matchPrivateAlertsTitle');
   const inner=el('section');inner.className='ma-inner';const head=el('div');head.className='ma-head';
@@ -101,9 +102,11 @@ function mount(){
   const uid=el('input');uid.placeholder='선수가 보내 준 로그인 계정 ID';
   const add=makeButton('현재 부서에 연결'),del=makeButton('현재 부서에서 연결 해제');
   const field=(label,input)=>{const l=el('label',label);l.append(input);return l;};
-  admin.append(adminTitle,toggle,metrics,adminNote,field('참가 신청 ID (팀 목록에서 선택 가능)',registration),teamOptions,field('선수 자리',player),field('로그인 계정 ID',uid),add,del);
+  const linkFields=el('div');
+  linkFields.append(adminNote,field('참가 신청 ID (팀 목록에서 선택 가능)',registration),teamOptions,field('선수 자리',player),field('로그인 계정 ID',uid),add,del);
+  admin.append(adminTitle,toggle,metrics,linkFields);
   const list=el('div');list.className='ma-list';inner.append(head,status,actions,admin,list);dialog.append(inner);document.body.append(dialog);
-  ui={button:btn,dialog,status,list,device,admin,toggle,teamOptions,metrics};
+  ui={button:btn,dialog,status,list,device,admin,toggle,teamOptions,metrics,linkFields};
   btn.addEventListener('click',()=>{dialog.showModal();void refresh(true);});
   reload.addEventListener('click',()=>void refresh(true));
   copy.addEventListener('click',async()=>{try{if(!currentUid)throw new Error('먼저 로그인해 주세요.');await navigator.clipboard.writeText(currentUid);status.textContent='로그인 계정 ID를 복사했어요.';}catch(error){status.textContent=error.message||'계정 ID를 복사하지 못했습니다.'; }});
@@ -120,7 +123,7 @@ function mount(){
     const env=hooks.context(), on=!contextFor?.enabled;
     if(!env.tid){status.textContent='먼저 대회를 선택해 주세요.';return;}
     toggle.disabled=true;try{
-      const rt=await hooks.getRuntime(), outcome=await ask(rt,'configure',{tid:env.tid,enabled:on});
+      const rt=await hooks.getRuntime(), outcome=await ask(rt,'configure',{tid:env.tid,div:env.div,enabled:on});
       if(!outcome.available)throw new Error('알림 서버를 준비 중입니다.');
       await refresh(true);
       status.textContent=on?'알림을 켰어요. 지금 이후 새로 바뀌는 경기부터 알립니다.':'대회 자동 알림을 껐어요.';
@@ -171,7 +174,7 @@ async function refresh(includeStatus){
     if(!uid){ui?.dialog.close();if(ui){ui.button.hidden=true;ui.list.replaceChildren();}return;}
     currentUid=uid;
     const current=hooks.context();
-    const all=await Promise.all([ask(rt,'inbox'),includeStatus?ask(rt,'status',{tid:current.tid}):Promise.resolve(contextFor)]);
+    const all=await Promise.all([ask(rt,'inbox'),includeStatus?ask(rt,'status',{tid:current.tid,div:current.div,tryManage:current.canOperate===true}):Promise.resolve(contextFor)]);
     if(run!==logoutGeneration||rt.auth.currentUser?.uid!==uid)return;
     available=all[0]?.available===true;
     if(!available){if(ui){ui.button.hidden=true;ui.dialog.close();}return;}
@@ -181,9 +184,11 @@ async function refresh(includeStatus){
     ui.status.textContent=all[0].items?.length?'최근 50개 알림':'아직 받은 경기 알림이 없어요.';
     ui.list.replaceChildren(...(all[0].items||[]).map(row=>inboxItem(row,rt)));
     ui.admin.hidden=contextFor.canManage!==true;
+    ui.toggle.hidden=contextFor.canConfigure!==true;
+    ui.linkFields.hidden=contextFor.canLink!==true;
     if(contextFor.canManage===true&&ui.admin.open)setTeamOptions(ui.teamOptions);
     const n=contextFor.counts||{};
-    ui.metrics.textContent=`최근 24시간 · 푸시 접수 ${n.fcm_accepted||0}건 · 알림함만 ${n.inbox_only||0}건 · 발송 대기 ${(n.pending||0)+(n.retry||0)+(n.sending||0)}건. 푸시 접수는 기기 도착 확인이 아닙니다.`+
+    ui.metrics.textContent=`최근 24시간 · 푸시 접수 ${n.fcm_accepted||0}건 · 알림함만 ${n.inbox_only||0}건 · 발송 대기 ${(n.pending||0)+(n.retry||0)+(n.sending||0)}건 · 결과 미확인 ${n.delivery_uncertain||0}건. 푸시 접수는 기기 도착 확인이 아닙니다.`+
       (contextFor.unlinked?` 최근 처리에서 계정 미연결 또는 참가 확인 불가로 발송하지 않은 대상 ${contextFor.unlinked}건.`:'');
     ui.toggle.textContent=contextFor.enabled?'이 대회의 자동 알림 끄기':'이 대회의 자동 알림 켜기';
     reflectDevice();
@@ -213,13 +218,13 @@ export async function openMatchAlertCenter(){
 }
 export function matchAlertPrimaryActive(tid){return isTournamentMatchAlertsActive(tid);}
 export function isTournamentMatchAlertsActive(tid){return available&&contextFor?.tid===tid&&contextFor.enabled===true;}
-export function matchAlertSavedTournament(runtime,tid){
+export function matchAlertSavedTournament(runtime,tid,div){
   if(isDevelopment||!runtime?.auth?.currentUser||!tid)return;
   if(changedQueued?.tid===tid){changedQueued.retry=true;return;}
   const batch={tid,retry:false};changedQueued=batch;
   // Trigger only after successful canonical Firestore write; no listener/poll runs on public spectators.
-  void ask(runtime,'changed',{tid}).catch(()=>{}).finally(()=>{if(changedQueued===batch)changedQueued=false;
-    if(batch.retry)setTimeout(()=>matchAlertSavedTournament(runtime,tid),500);});
+  void ask(runtime,'changed',{tid,div}).catch(()=>{}).finally(()=>{if(changedQueued===batch)changedQueued=false;
+    if(batch.retry)setTimeout(()=>matchAlertSavedTournament(runtime,tid,div),500);});
 }
 export function matchAlertSavedRegistration(runtime,registrationId){
   if(!isDevelopment&&runtime?.auth?.currentUser&&registrationId)void ask(runtime,'registration',{registrationId}).then(()=>refresh(false)).catch(()=>{});
