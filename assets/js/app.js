@@ -1,5 +1,5 @@
 import { isDevelopment, mockAction, openSmsComposer } from './environment.js';
-import { setupMatchAlerts, matchAlertAuthChanged, logoutMatchAlerts, matchAlertSavedRegistration, openMatchAlertCenter, matchAlertPrimaryActive } from './match-private-alerts.js';
+import { setupMatchAlerts, matchAlertAuthChanged, logoutMatchAlerts, matchAlertSavedRegistration, openMatchAlertCenter, matchAlertPrimaryActive, matchAlertViewChanged } from './match-private-alerts.js';
 import{getAuthConfig,saveAuthConfig,startAuth,signInGoogle,signOutSocial,beginExternalLogin,getExistingLoginEndpoints,signInEmail,registerEmail,sendPasswordReset,linkEmailPassword,authProviderIds,getAuthRuntime}from'./auth-engine.js?v=510127';
 import{uploadManagedImage,deleteManagedImage,managedImageUrl}from'./storage-image-engine.js?v=7133';
 import{notificationSupport,getStoredVapidKey,saveStoredVapidKey,queuePush,listPushJobs,listPushTokens}from'./notification-engine.js?v=332012';
@@ -10449,6 +10449,7 @@ function navigatePortalView(name,{pushHistory=false,replaceHistory=false,focus=t
   document.querySelectorAll('.tab[data-view]').forEach(tab=>tab.classList.toggle('active',tab.dataset.view===target));
   document.querySelectorAll('.mobile-nav-button[data-mobile-view]').forEach(btn=>btn.classList.toggle('active',btn.dataset.mobileView===target));
   document.body.dataset.currentView=target;
+  matchAlertViewChanged();
   if(typeof window.__update230MatchMatchdayQuickBar==='function')setTimeout(window.__update230MatchMatchdayQuickBar,0);
 
   // 5.7.0 안정화: operation 화면의 하위 모드는 라우터 한 곳에서만 확정한다.
