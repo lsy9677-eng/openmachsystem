@@ -110,8 +110,18 @@ export async function onRequestPost({request,env}) {
   const div=getDivision(ws,x.divisionId);
   if(x.action==='review'){
    if(!staffCanReview(user,ws,x,env.MATCH_SCORE_ADMIN_UIDS||''))scoreError(403,'이 부서 결과를 확인할 운영 권한이 필요합니다.');
-   const rows=await db.prepare('SELECT '+summary+', assignment_key FROM player_score_reports WHERE tournament_id=? AND division_id=? ORDER BY created_at DESC LIMIT 150').bind(x.tournamentId,x.divisionId).all();
-   const reports=(await Promise.all((rows.results||[]).map(async r=>{try{const m=currentMatch(div,r);if(currentGeneration(div,r.phase,m)!==r.generation||await assignmentKey(m)!==r.assignment_key)return null;const {assignment_key,...record}=r;return record;}catch{return null;}}))).filter(Boolean);
+
+   // Don't let many already-finalized reports hide an older result that's still awaiting review.
+   const playing=new Set([...(div.prelim?.courts||[]),...(div.courts||[])].map(c=>String(c?.playing||'')).filter(Boolean));
+   const active=[...(div.prelim?.matches||[]),...Object.values(div.draw?.rounds||{}).flat()];
+   const ids=[...new Set(active.filter(m=>m&&idOk(m.id)&&!m.completedAt&&!m.winner&&m.status!=='completed'&&(m.status==='playing'||playing.has(m.id))).map(m=>m.id))];
+   const results=[];
+   for(let at=0;at<ids.length;at+=80){
+    const page=ids.slice(at,at+80), placeholders=page.map(()=>'?').join(',');
+    const rows=await db.prepare('SELECT '+summary+', assignment_key FROM player_score_reports WHERE tournament_id=? AND division_id=? AND match_id IN ('+placeholders+') ORDER BY created_at DESC LIMIT 500').bind(x.tournamentId,x.divisionId,...page).all();
+    results.push(...(rows.results||[]));
+   }
+   const reports=(await Promise.all(results.map(async r=>{try{const m=currentMatch(div,r);if(currentGeneration(div,r.phase,m)!==r.generation||await assignmentKey(m)!==r.assignment_key)return null;const {assignment_key,...record}=r;return record;}catch{return null;}}))).filter(Boolean);
    return ok({reports});
   }
   assertOpen(ws,div);
