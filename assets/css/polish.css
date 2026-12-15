@@ -1,0 +1,125 @@
+/* =====================================================================
+   230MATCH polish layer v1  (2026-12-15)
+   - Impeccable "polish" 원칙: 기존 색·구조 유지, 결함만 정리
+   - Emil Kowalski 모션 원칙: 눌림 피드백 scale(.97), ease-out, 300ms 이내
+   - 기능(JS) 무수정.  사용법: index.html의 마지막 <link> 다음에
+       <link rel="stylesheet" href="./assets/css/polish.css?v=20261215">
+   - 되돌리기: 위 <link> 한 줄만 지우면 원상복구
+   - 운영 사이트에서 실제 화면에 주입해 모바일(375px)·PC에서 확인 완료
+   ===================================================================== */
+
+:root{
+  /* 홈 화면이 이미 쓰는 색을 공식 토큰으로 고정 */
+  --p-ink:#20313c;
+  --p-navy:#183a64;
+  --p-green:#2c553f;
+  --p-olive:#526048;
+  --p-surface:#fffefa;
+  --p-line:#dce2d3;
+  --p-radius:10px;
+  --p-tap:44px;                                  /* 최소 터치 영역 */
+  --ease-out:cubic-bezier(0.23,1,0.32,1);
+}
+
+/* ---------- 1. 한글 줄바꿈: 단어 중간에서 끊기지 않게 ---------- */
+html body h1, html body h2, html body h3,
+html body .legacy-home-title, html body button, html body .btn{
+  word-break:keep-all;
+  overflow-wrap:anywhere;
+}
+html body h1, html body h2{ text-wrap:balance; }
+
+/* 홈 대회명: 32px 4줄(단어 잘림) → 3줄, 단어 보존 */
+html:root body.club-ui #view-home .legacy-home-title h1#homeTournamentName,
+html:root body #homeTournamentName{
+  font-size:clamp(24px,6.6vw,30px) !important;
+  line-height:1.25 !important;
+  letter-spacing:-0.02em;
+}
+
+/* ---------- 2. 부서 바로가기: 10px·29px 2줄 → 13px·40px 한 줄 가로 스크롤 ----------
+   기존 stage6102(42px)와 stage7012(29px)가 서로 덮어쓰던 충돌 정리.
+   글씨는 커지고, 상단 영역 높이는 오히려 줄어듦 */
+html:root body #divisionWorkspaceBar .division-v6003-quick{
+  display:flex !important;
+  flex-wrap:nowrap !important;
+  gap:6px !important;
+  overflow-x:auto;
+  scroll-snap-type:x proximity;
+  scrollbar-width:none;
+  padding-bottom:2px;
+  -webkit-mask-image:linear-gradient(90deg,#000 88%,transparent);
+          mask-image:linear-gradient(90deg,#000 88%,transparent);
+}
+html:root body #divisionWorkspaceBar .division-v6003-quick::-webkit-scrollbar{ display:none; }
+html:root body #divisionWorkspaceBar .division-v6003-quick > button{
+  flex:0 0 auto !important;
+  width:auto !important;
+  font-size:13px !important;
+  min-height:40px !important;
+  height:40px !important;
+  padding:0 14px !important;
+  border-radius:999px !important;
+  scroll-snap-align:start;
+  white-space:nowrap;
+}
+
+/* ---------- 3. 글자 크기 하한 ---------- */
+html:root body .mobile-bottom-nav .mobile-nav-button b{ font-size:11.5px !important; }   /* 10px */
+html body #openSocialLoginBtn{ font-size:13px !important; min-height:36px; }            /* 11px */
+html body #activeTournamentSelect{ font-size:14px !important; min-height:var(--p-tap); } /* 13px */
+
+/* ---------- 4. 본선 대진표 라운드 버튼: 혼자 튀던 원색 파랑(#2563eb)·검정 글씨 → 앱 네이비 ---------- */
+html:root body #bracketRoundButtons .bracket-round-btn{
+  background:var(--p-surface) !important;
+  color:var(--p-ink) !important;
+  border:1px solid var(--p-line) !important;
+  border-radius:var(--p-radius) !important;
+  font-size:13px !important;                       /* 11px */
+  font-weight:600;
+  min-height:var(--p-tap) !important;              /* 34px */
+}
+html:root body #bracketRoundButtons .bracket-round-btn.active,
+html:root body #bracketRoundButtons .bracket-round-btn[aria-pressed="true"]{
+  background:var(--p-navy) !important;
+  color:#fff !important;
+  border-color:var(--p-navy) !important;
+}
+
+/* ---------- 5. 공통 버튼·배지 ---------- */
+html body .btn{ min-height:40px; border-radius:var(--p-radius); }
+html body .btn.btn-small{ min-height:36px; }
+html body .division-context-6100 em{
+  font-style:normal; font-weight:650; padding:3px 8px; border-radius:6px;
+}
+
+/* ---------- 6. 하단 탭바 ---------- */
+html body .mobile-bottom-nav{ padding-bottom:max(6px, env(safe-area-inset-bottom)); }
+html body .mobile-nav-button{ min-height:52px; }
+html body .mobile-nav-button.active b{ color:var(--p-green); font-weight:700; }
+
+/* ---------- 7. 키보드 포커스 표시 ---------- */
+html body button:focus-visible, html body select:focus-visible,
+html body a:focus-visible, html body input:focus-visible{
+  outline:2px solid var(--p-navy);
+  outline-offset:2px;
+}
+
+/* ---------- 8. 모션 (Emil 원칙) ---------- */
+html body button, html body .btn{
+  transition:transform 160ms var(--ease-out),
+             background-color 160ms var(--ease-out),
+             border-color 160ms var(--ease-out);
+}
+html body button:active:not(:disabled),
+html body .btn:active:not(:disabled){ transform:scale(0.97); }
+
+@media (hover:hover) and (pointer:fine){
+  html:root body #bracketRoundButtons .bracket-round-btn:not(.active):hover,
+  html:root body #divisionWorkspaceBar .division-v6003-quick > button:hover{
+    border-color:var(--p-olive) !important;
+  }
+}
+@media (prefers-reduced-motion:reduce){
+  html body *{ transition-duration:0ms !important; animation-duration:0ms !important; }
+}
