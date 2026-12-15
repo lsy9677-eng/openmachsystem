@@ -2,14 +2,14 @@
 .topbar{position:sticky;top:0;z-index:30;display:flex;justify-content:space-between;align-items:center;padding:14px 22px;background:linear-gradient(135deg,var(--navy-950),var(--navy-800));color:#fff;box-shadow:0 5px 18px rgba(4,17,43,.25)}
 .brand{display:flex;gap:12px;align-items:center}.brand-mark{width:46px;height:46px;border-radius:14px;display:grid;place-items:center;background:linear-gradient(145deg,#ffe58a,#d59a00);color:var(--navy-950);font-weight:900;font-size:20px;border:2px solid rgba(255,255,255,.6)}
 .brand strong{display:block;font-size:18px}.brand span{display:block;color:#c9d7f2;font-size:12px;margin-top:2px}
-.top-actions{display:flex;align-items:center;gap:8px}
+.top-actions{display:flex;gap:8px}
 .app-shell{max-width:1480px;margin:0 auto;padding:22px}
 .panel{background:var(--surface);border:1px solid var(--line);border-radius:var(--radius-lg);box-shadow:var(--shadow);padding:20px;margin-bottom:18px}
 .hero{display:grid;grid-template-columns:1.4fr 1fr;gap:28px;align-items:center;background:linear-gradient(135deg,#10264a,#294d8b);color:#fff;border:none}
 .hero h1{font-size:30px;margin:4px 0 10px}.hero p{color:#dbe6fa;margin:0;line-height:1.6}.eyebrow{font-size:12px;font-weight:900;letter-spacing:.12em;color:#f5ca4d!important}
 .hero-stats{display:grid;grid-template-columns:repeat(4,1fr);gap:10px}.hero-stats div{padding:14px;border-radius:14px;background:rgba(255,255,255,.1);border:1px solid rgba(255,255,255,.14)}.hero-stats span{display:block;font-size:12px;color:#cddbf5}.hero-stats strong{display:block;font-size:22px;margin-top:5px}
 .mode-tabs{display:flex;gap:8px;padding:10px}.tab{border:0;background:transparent;border-radius:10px;padding:11px 17px;font-weight:800;color:var(--muted)}.tab.active{background:var(--navy-900);color:#fff}
-.view{display:none}.view.active{display:block}
+.view{display:none}
 .section-head{display:flex;justify-content:space-between;gap:14px;align-items:flex-start;margin-bottom:16px}.section-head h2{margin:0;font-size:21px}.section-head p{margin:5px 0 0;color:var(--muted)}
 .control-grid{display:grid;grid-template-columns:repeat(6,1fr);gap:12px}.control-grid label,.modal label{display:grid;gap:7px}.control-grid label>span,.modal label>span{font-size:12px;font-weight:800;color:#526079}
 .button-row{display:flex;gap:9px;flex-wrap:wrap;margin-top:16px}
@@ -133,7 +133,6 @@
   min-width:0;
   width:auto;
   box-sizing:border-box;
-  overflow:hidden;
 }
 #sharedQueue.venue-queue-board .queue-card b,
 #sharedQueue.venue-queue-board .queue-card em{
@@ -256,10 +255,7 @@
 .bracket-view-summary{margin:0 0 10px;padding:8px 11px;border-radius:9px;background:#eef4fb;color:#34506f;font-size:12px;font-weight:800}
 #bracketBoard.bracket-focus-mode .round-column{display:none}
 #bracketBoard.bracket-focus-mode .round-column.has-visible-match{display:block}
-#bracketBoard.bracket-compact .match-card .match-team{padding:6px 8px;font-size:12px}
-#bracketBoard.bracket-compact .match-card header{padding:6px 8px}
 #bracketBoard.bracket-compact .match-card .match-meta{padding:5px 8px}
-#bracketBoard.bracket-compact .bracket-court-label{min-height:23px;padding:4px 6px;font-size:11px}
 #bracketBoard .match-card.is-filtered-out{display:none}
 #bracketBoard .round-column.is-round-filtered-out{display:none}
 .bracket-fullscreen{
@@ -275,21 +271,8 @@ body.bracket-fullscreen-open{overflow:hidden}
 /* Stage 19.3: 전체화면 복귀와 토너먼트 위치 정렬 */
 .bracket-live-board .round-column{
   align-self:start;
-  min-width:270px;
-}
-.bracket-live-board .round-match-stack{
-  display:flex;
-  flex-direction:column;
-  gap:var(--round-gap,14px);
-  padding-top:var(--round-offset,0);
-}
-.bracket-live-board .round-match-stack>.match-card{
-  min-height:var(--round-card-height,168px);
-  box-sizing:border-box;
 }
 #bracketBoard.bracket-compact .round-match-stack>.match-card{
-  height:var(--round-card-height,54px);
-  min-height:var(--round-card-height,54px);
   overflow:hidden;
 }
 body.bracket-fullscreen-open #bracketFullscreenBtn{
@@ -387,8 +370,6 @@ body.bracket-fullscreen-open #bracketBoard{
   min-height:var(--round-card-height,72px);
 }
 #bracketBoard.bracket-compact .match-card .match-team{
-  min-height:22px;
-  padding:4px 7px;
   font-size:11px;
 }
 #bracketBoard.bracket-compact .match-card header{
@@ -414,9 +395,9 @@ body.bracket-fullscreen-open #bracketBoard{
 .prelim-court-slot b{display:block;margin-bottom:7px;font-size:13px;line-height:1.4}
 .prelim-court-slot.playing{background:#fff1f1;border-left:5px solid #d93636}
 .prelim-court-slot.wait1{background:#fff8e5;border-left:5px solid #e6a11c}
-.prelim-extra-queue{padding:9px 11px;border-top:1px dashed #cbd7e7;background:#f7faff}
-.prelim-extra-queue strong{display:block;margin-bottom:7px;font-size:12px;color:#315b96}
-.prelim-extra-item{display:flex;gap:7px;align-items:flex-start;padding:6px 0;border-top:1px solid #e0e7f1;font-size:12px}
+.prelim-extra-queue{border-top:1px dashed #cbd7e7;background:#f7faff}
+.prelim-extra-queue strong{display:block;font-size:12px;color:#315b96}
+.prelim-extra-item{gap:7px;border-top:1px solid #e0e7f1;font-size:12px}
 .prelim-extra-item:first-of-type{border-top:0}
 .prelim-extra-item .no{flex:0 0 auto;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:#315b96;color:#fff;font-size:10px;font-weight:900}
 
@@ -442,8 +423,7 @@ body.bracket-fullscreen-open #bracketBoard{
 
 .prelim-queue-actions{display:flex;gap:5px;flex-wrap:wrap;margin-top:7px}
 .prelim-queue-actions .btn{padding:5px 8px;font-size:10px}
-.prelim-extra-item{align-items:center}
-.prelim-extra-item .match-text{min-width:0;flex:1}
+.prelim-extra-item .match-text{flex:1}
 .prelim-extra-item .prelim-queue-actions{margin-top:0;flex:0 0 auto}
 .prelim-court-manual-guide{margin:0 0 12px;padding:9px 11px;border-radius:9px;background:#f4f7fc;color:#40536d;font-size:12px;font-weight:750}
 
@@ -533,24 +513,21 @@ body.bracket-fullscreen-open #bracketBoard{
 .btn-pulse-guide{animation:linkedGuidePulse 1.2s ease-in-out infinite}
 @keyframes linkedGuidePulse{0%,100%{box-shadow:0 0 0 0 rgba(222,160,0,.2)}50%{box-shadow:0 0 0 7px rgba(222,160,0,.18)}}
 
-
 /* Stage 31.9: 통합운영 시간 복구 및 본선 공용대기 카드 정리 */
 #operationSharedQueue.venue-queue-board{display:flex;flex-direction:column;gap:14px;width:100%}
 #operationSharedQueue .operation-queue-section{width:100%;box-sizing:border-box;padding:14px}
-#operationSharedQueue .operation-queue-cards{display:grid;grid-template-columns:repeat(auto-fit,minmax(290px,1fr));gap:12px}
+#operationSharedQueue .operation-queue-cards{display:grid}
 #operationSharedQueue .operation-queue-card{
-  display:grid;grid-template-columns:34px minmax(0,1fr) auto;grid-template-rows:auto auto auto;
-  gap:5px 10px;align-items:start;min-height:132px;padding:13px 14px;background:#fff;border:1px solid #bfd0e8;
+  display:grid;align-items:start;background:#fff;border:1px solid #bfd0e8;
   box-shadow:0 3px 10px rgba(28,61,106,.06);overflow:visible
 }
-#operationSharedQueue .operation-queue-card>.num{grid-column:1;grid-row:1/span 2;width:30px;height:30px}
-#operationSharedQueue .operation-queue-card>b{grid-column:2;grid-row:1;min-width:0;font-size:15px;line-height:1.45;word-break:keep-all}
-#operationSharedQueue .operation-queue-card>em{grid-column:2;grid-row:2;font-size:12px}
+#operationSharedQueue .operation-queue-card>.num{width:30px;height:30px}
+#operationSharedQueue .operation-queue-card>b{min-width:0;word-break:keep-all}
+#operationSharedQueue .operation-queue-card>em{font-size:12px}
 #operationSharedQueue .operation-queue-card>.time-wrap{grid-column:2;grid-row:3;margin-top:4px;min-width:0}
 #operationSharedQueue .operation-queue-card .time-badge{white-space:normal;line-height:1.3;padding:6px 9px}
-#operationSharedQueue .operation-queue-card>.queue-card-actions{grid-column:3;grid-row:1/span 3;display:grid;grid-template-columns:40px 40px;gap:6px;margin:0;padding:0 0 0 10px;border-left:1px dashed #d4deeb;align-self:stretch;align-content:center}
-#operationSharedQueue .operation-queue-card>.queue-card-actions .btn{min-width:40px;padding:7px 8px;font-size:11px}
-#operationSharedQueue .operation-queue-card>.queue-card-actions .btn:last-child{grid-column:1/-1}
+#operationSharedQueue .operation-queue-card>.queue-card-actions{grid-template-columns:40px 40px;margin:0;align-self:stretch;align-content:center}
+#operationSharedQueue .operation-queue-card>.queue-card-actions .btn{font-size:11px}
 .prelim-court-slot .time-wrap{margin:4px 0 8px}
 .prelim-court-slot .time-badge{white-space:normal;line-height:1.3;padding:5px 8px}
 .prelim-court-slot.playing .time-badge{background:#ffe1e1;color:#a12838}
@@ -563,9 +540,8 @@ body.bracket-fullscreen-open #bracketBoard{
 }
 
 /* Stage31.10: 예선 추가대기 최소 예상시간 */
-.prelim-extra-item .prelim-extra-time{flex:0 0 auto;white-space:nowrap;padding:4px 7px;border-radius:8px;background:#fff4d6;color:#8a5a00;font-size:10px;font-weight:900}
-@media(max-width:720px){.prelim-extra-item{flex-wrap:wrap}.prelim-extra-item .prelim-extra-time{margin-left:31px}}
-
+.prelim-extra-item .prelim-extra-time{flex:0 0 auto;border-radius:8px;background:#fff4d6;color:#8a5a00;font-size:10px;font-weight:900}
+@media(max-width:720px){.prelim-extra-item{flex-wrap:wrap}}
 
 /* Stage31.11: 예선 추가대기 카드 정돈 */
 .prelim-extra-item{
@@ -583,14 +559,12 @@ body.bracket-fullscreen-open #bracketBoard{
 .prelim-extra-item .group-no{grid-area:group;align-self:start;white-space:nowrap}
 .prelim-extra-item .match-text{
   grid-area:match;
-  min-width:0;
   display:block;
   line-height:1.45;
   font-size:12px;
   font-weight:800;
   color:#15233a;
   word-break:keep-all;
-  overflow-wrap:anywhere;
 }
 .prelim-extra-item .prelim-extra-time{
   grid-area:time;
@@ -612,7 +586,6 @@ body.bracket-fullscreen-open #bracketBoard{
   }
   .prelim-extra-item .prelim-extra-time{margin-left:0}
 }
-
 
 /* Stage 31.14 operator control */
 .operator-control-panel{padding:14px 18px;border-left:5px solid #234f8d}
