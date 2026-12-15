@@ -123,3 +123,31 @@ html:root body #view-entry .entry-public-team-list{
   html:root body #view-entry .section-head p{ display:none !important; }
   html:root body #view-entry .uf-head.section-head{ display:flex !important; align-items:center !important; justify-content:space-between !important; gap:8px !important; }
 }
+
+/* 참가 신청 현황: 숫자 4개를 한 줄로, 누르면 명단 */
+html:root body #view-entry .entry-public-summary{
+  display:grid !important;
+  grid-template-columns:repeat(4,minmax(0,1fr)) !important;
+  gap:6px !important;
+  cursor:pointer;
+}
+html:root body #view-entry .entry-public-summary > div{ padding:8px 6px !important; min-height:0 !important; text-align:center; }
+html:root body #view-entry .entry-public-summary span{ font-size:11.5px !important; }
+html:root body #view-entry .entry-public-summary strong{ font-size:17px !important; display:block; }
+html:root body #view-entry .uf-fold:not(.uf-open) > .entry-public-summary::after{
+  content:"명단 보기 ▾";
+  grid-column:1/-1;
+  justify-self:center;
+  margin-top:2px;
+  font-size:12.5px;
+  font-weight:700;
+  color:var(--p-navy,#183a64);
+}
+html:root body #view-entry .uf-fold.uf-open > .entry-public-summary::after{
+  content:"명단 접기 ▴";
+  grid-column:1/-1; justify-self:center; margin-top:2px; font-size:12.5px; font-weight:700; color:var(--p-olive,#526048);
+}
+@media (max-width:760px){
+  html:root body #view-entry .uf-head h2{ font-size:17px !important; margin:0 !important; white-space:nowrap; }
+  html:root body #view-entry .uf-head .badge{ white-space:nowrap; flex:0 0 auto; }
+}

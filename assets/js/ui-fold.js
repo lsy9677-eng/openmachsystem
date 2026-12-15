@@ -24,7 +24,7 @@
     // 시합 결과(더보기)
     ['#view-records .legacy-result-filter-card', ':scope > .section-head', 'records-filter', false],
     // 참가 신청: 숫자 요약은 항상 보이고, 팀 명단은 눌러서 보기
-    ['#view-entry .entry-public-status-board', ':scope > .section-head', 'entry-public-list', false, ':scope > .entry-public-summary'],
+    ['#view-entry .entry-public-status-board', ':scope > .section-head', 'entry-public-list', false, ':scope > .entry-public-summary', '.entry-public-summary'],
     ['#view-entry .entry-admin-manager', ':scope > .section-head', 'entry-admin-list', false, ':scope > .entry-admin-quick-summary', '[data-entry-quick-filter]'],
   ];
   // 다른 화면에서 이 버튼을 누르면 해당 항목을 펼친 채로 이동
@@ -77,7 +77,12 @@
   document.addEventListener('click', e => {
     // 펼침 트리거: 요약 숫자(미입금 등)를 누르면 명단을 펼침
     for (const [sel, , key, , , openOn] of TARGETS) {
-      if (openOn && e.target.closest(openOn) && e.target.closest(sel)) setOpen(key, true);
+      if (openOn && e.target.closest(openOn) && e.target.closest(sel)) {
+        const box = e.target.closest(sel);
+        // 요약 영역 자체가 트리거면 다시 누를 때 접힘, 필터 버튼이면 항상 펼침
+        const isSummary = e.target.closest(openOn).matches('.entry-public-summary');
+        setOpen(key, isSummary ? !box.classList.contains('uf-open') : true);
+      }
     }
     for (const [trigger, key] of OPEN_FROM) if (e.target.closest(trigger)) setOpen(key, true);
     const head = e.target.closest('.uf-head');
