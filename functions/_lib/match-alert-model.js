@@ -19,6 +19,7 @@ export function captureMatchAlertState(workspace) {
     const division = clean(d.id,160);
     if (!division) continue;
     const ws = division === clean(multi.activeDivisionId,160) ? workspace : rec(d.snapshot);
+    const clockLocked=ws.settings?.officialStartClockEnabled===true&&!ws.operation?.eventClockStartAt;
     const teams = new Map(arr(ws.teams).map(t=>[clean(t?.id,160),regId(t)]));
     const places = new Map();
     const place = (id, v) => {
@@ -51,7 +52,7 @@ export function captureMatchAlertState(workspace) {
       const key = JSON.stringify([division,phase,id]);
       result[key] = { division, divisionName:clean(d.name), phase, id, registrations:reg,
         court:clean(p.court || (active||done ? m.court:m.assignedCourt),115), queue:p.queue||'',
-        position:p.position||0, started:active||(p.priority===4 && Boolean(m.startedAt)), finished:done };
+        position:p.position||0, onCourt:active||p.priority===4, started:!clockLocked&&(active||(p.priority===4&&Boolean(m.startedAt))), finished:done };
     }
   }
   return result;
