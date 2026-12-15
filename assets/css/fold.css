@@ -100,3 +100,13 @@ html:root body .uf-fold:not(.uf-open) > .uf-head{ margin-bottom:0 !important; pa
   html:root body #view-home .stage3212-public-actions > button b{ font-size:13px !important; word-break:keep-all; }
   html:root body #view-home .stage3212-public-actions > button span{ font-size:18px !important; }
 }
+
+/* 펼쳐도 끝없이 길어지지 않게: 긴 목록은 상자 안에서 스크롤 (최근 결과 입력·수정 100건 → 약 6건 높이) */
+html:root body #stage331OperationDashboard .stage331-dashboard-list,
+html:root body #stage7133AdminInboxList,
+html:root body .stage7121-flow-detail,
+html:root body .stage7117-healthcheck-detail{
+  max-height:min(50vh,360px);
+  overflow:auto;
+  overscroll-behavior:contain;
+}
