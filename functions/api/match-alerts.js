@@ -89,15 +89,16 @@ async function recipientRows(env,token,db,tid,rows){
     const key=JSON.stringify([row.division_id,row.registration_id]);
     people.set(key,[...(people.get(key)||[]),row]);
   }
-  const out=[];
+  const out=[];let unlinked=0;
   for(const x of rows){
     const memberships=[...new Set(x.registrations.flatMap(id=>{
       const r=records.get(REG+'/'+id);
       return r?.tournamentId===tid&&r?.divisionId===x.division ? privateRecipients(r,verifiedLinks(people.get(JSON.stringify([x.division,id])),r),true) : [];
     }))];
+    unlinked+=Math.max(0,(x.registrations.length*2)-memberships.length);
     out.push(...await Promise.all(memberships.map(async uid=>({id:await fp(JSON.stringify([tid,x.revision,x.key,x.kind,uid])),uid,tid,div:x.division,kind:x.kind,title:x.title,body:buildAlertBody(x.tournamentName,x),at:x.at}))));
   }
-  return out;
+  return {rows:out,unlinked};
 }
 function verifiedLinks(links,row){
   const min=Date.parse(row.replacedAt||row.createdAt||'');
@@ -138,14 +139,19 @@ async function syncTournament(env,db,uid,tid,{setting}={}) {
   if(setting!==true && manifest.revision<=old.revision)return {enabled:true,recorded:0};
   // The caller can trigger processing but cannot supply a single recipient, score, court, or match.
   const workspace=await decode(env,token,tid,manifest), snapshot=captureMatchAlertState(workspace), at=Date.now();
+  const previous=parse(old?.snapshot)||{};
+  if(setting!==true)for(const [key,match] of Object.entries(snapshot)){
+    const last=previous[key];
+    if(last?.started===true&&match.onCourt&&JSON.stringify(last.registrations)===JSON.stringify(match.registrations))match.started=true;
+  }
   const compact=JSON.stringify(snapshot);
   if(compact.length>600000)throw fail(413,'경기 알림 범위를 초과했습니다.');
   if(setting===true){
     await get(db,'INSERT INTO match_alert_state(tournament_id,enabled,revision,snapshot) VALUES(?,1,?,?) ON CONFLICT(tournament_id) DO UPDATE SET enabled=1,revision=excluded.revision,snapshot=excluded.snapshot WHERE enabled=0',tid,manifest.revision,compact).run();
     return {enabled:true,baseline:true};
   }
-  const diff=matchAlertEvents(parse(old.snapshot)||{},snapshot).map(x=>({...x,revision:manifest.revision,at,tournamentName:manifest.name}));
-  const rows=await recipientRows(env,token,db,tid,diff);
+  const diff=matchAlertEvents(previous,snapshot).map(x=>({...x,revision:manifest.revision,at,tournamentName:manifest.name}));
+  const {rows,unlinked}=await recipientRows(env,token,db,tid,diff);
   if(rows.length>5000)throw fail(413,'한 번에 저장할 알림 수를 초과했습니다.');
   // INSERTs and compare-and-swap run in a single D1 transaction. A winning newer revision prevents older inserts.
   const writes=[];
@@ -154,10 +160,10 @@ async function syncTournament(env,db,uid,tid,{setting}={}) {
     writes.push(get(db,'INSERT OR IGNORE INTO '+ALERT_TABLE+' (id,uid,tournament_id,division_id,kind,title,body,created_at,send_after) SELECT column1,column2,column3,column4,column5,column6,column7,column8,column9 FROM (VALUES '+values+') WHERE EXISTS(SELECT 1 FROM match_alert_state WHERE tournament_id=? AND enabled=1 AND revision=?)',
     ...part.flatMap(r=>[r.id,r.uid,tid,r.div,r.kind,r.title,r.body,at,at]),tid,old.revision));
   }
-  writes.push(get(db,'UPDATE match_alert_state SET revision=?,snapshot=? WHERE tournament_id=? AND enabled=1 AND revision=?',manifest.revision,compact,tid,old.revision));
+  writes.push(get(db,'UPDATE match_alert_state SET revision=?,snapshot=?,last_unlinked=? WHERE tournament_id=? AND enabled=1 AND revision=?',manifest.revision,compact,unlinked,tid,old.revision));
   const res=await db.batch(writes);
   if(!res.at(-1)?.meta?.changes)throw fail(409,'다른 운영 기기에서 먼저 알림을 기록했습니다.');
-  return {enabled:true,recorded:rows.length};
+  return {enabled:true,recorded:rows.length,unlinked};
 }
 async function deliver(env,db,tid) {
   if(!validId(tid))return;
@@ -228,8 +234,10 @@ export async function onRequest(ctx) {
     let result;
     if(body.action==='status'){
       const canManage=organizer(env,uid);
-      const state=canManage&&validId(body.tid)?await get(db,'SELECT enabled FROM match_alert_state WHERE tournament_id=?',body.tid).first():null;
-      result={uid,canManage,enabled:state?.enabled===1,vapidKey:env.MATCH_ALERTS_VAPID_KEY||''};
+      const state=validId(body.tid)?await get(db,'SELECT enabled,last_unlinked FROM match_alert_state WHERE tournament_id=?',body.tid).first():null;
+      const counts = state&&canManage
+        ? await get(db,'SELECT push_status,COUNT(*) AS n FROM '+ALERT_TABLE+' WHERE tournament_id=? AND created_at>? GROUP BY push_status',body.tid,Date.now()-24*60*60_000).all() : null;
+      result={uid,tid:validId(body.tid)?body.tid:'',canManage,enabled:state?.enabled===1,vapidKey:env.MATCH_ALERTS_VAPID_KEY||'',unlinked:canManage?Number(state?.last_unlinked||0):0,counts:Object.fromEntries((counts?.results||[]).map(row=>[row.push_status,row.n]))};
     }else if(body.action==='inbox'){
       const [items, unread] = await Promise.all([get(db,'SELECT id,tournament_id,division_id,kind,title,body,created_at,read_at FROM '+ALERT_TABLE+' WHERE uid=? ORDER BY created_at DESC,id DESC LIMIT 50',uid).all(),
         get(db,'SELECT COUNT(*) AS n FROM (SELECT id FROM '+ALERT_TABLE+' WHERE uid=? AND read_at IS NULL LIMIT 100)',uid).first()]);
