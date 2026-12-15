@@ -219,7 +219,7 @@ async function writeCurrentTournament(source,{force=false}={}){
   const roomUpdate={schemaVersion:8,roomId:ROOM_ID,revision:api.increment(1),lastWriterUid:rt.user.uid,lastWriterEmail:rt.user.email||'',lastWriterClientId:CLIENT_ID,lastWrittenTournamentId:id,serverUpdatedAt:api.serverTimestamp()};
   if(publicChanged)roomUpdate.publicRevision=api.increment(1);
   batch.set(roomRef(),roomUpdate,{merge:true});
-  await batch.commit();matchAlertSavedTournament(rt,id);knownChunkIds.set(id,newIds);lastSavedDigest=d;lastKnownRoomRevision++;dirtyBaseRevision=lastKnownRoomRevision;syncConflict=null;if(publicChanged){lastSavedPublicDigest=publicDigest;lastKnownPublicRevision++;}lastWriterUid=rt.user.uid;lastWriterClientId=CLIENT_ID;localStorage.setItem('230match-v7-active-tournament',id);scheduleCache();return true;
+  await batch.commit();matchAlertSavedTournament(rt,id,String(workspace?.multiDivision?.activeDivisionId||''));knownChunkIds.set(id,newIds);lastSavedDigest=d;lastKnownRoomRevision++;dirtyBaseRevision=lastKnownRoomRevision;syncConflict=null;if(publicChanged){lastSavedPublicDigest=publicDigest;lastKnownPublicRevision++;}lastWriterUid=rt.user.uid;lastWriterClientId=CLIENT_ID;localStorage.setItem('230match-v7-active-tournament',id);scheduleCache();return true;
 }
 function transientError(error){const text=String(error?.code||'')+' '+String(error?.message||'');return /unavailable|network|offline|deadline|aborted|internal/i.test(text);}
 function idleCall(fn,timeout=1600){if('requestIdleCallback'in window)return requestIdleCallback(()=>fn(),{timeout});return setTimeout(fn,0);}
