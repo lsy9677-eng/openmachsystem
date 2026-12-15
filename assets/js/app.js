@@ -1,8 +1,9 @@
 import{scoreReportScope,scoreReportScopeKey,reportPhase,scoreMatchGeneration,matchingReport,playerScoreRequest}from'./player-score-reports.js?v=20261215';
 import { isDevelopment, mockAction, openSmsComposer } from './environment.js';
+import { setupMatchAlerts, matchAlertAuthChanged, logoutMatchAlerts, matchAlertSavedRegistration, openMatchAlertCenter, matchAlertPrimaryActive, matchAlertViewChanged } from './match-private-alerts.js?v=510129';
 import{getAuthConfig,saveAuthConfig,startAuth,signInGoogle,signOutSocial,beginExternalLogin,getExistingLoginEndpoints,signInEmail,registerEmail,sendPasswordReset,linkEmailPassword,authProviderIds,getAuthRuntime}from'./auth-engine.js?v=510127';
 import{uploadManagedImage,deleteManagedImage,managedImageUrl}from'./storage-image-engine.js?v=7133';
-import{notificationSupport,getStoredVapidKey,saveStoredVapidKey,enableMyPush,disableMyPush,queuePush,listPushJobs,listPushTokens}from'./notification-engine.js?v=332012';
+import{notificationSupport,getStoredVapidKey,saveStoredVapidKey,queuePush,listPushJobs,listPushTokens}from'./notification-engine.js?v=332012';
 
 import{loadState,saveState,clearState,saveRecovery,getRecoveries,getRecovery,deleteRecovery,prepareRecoveryStorage,initialState}from'./store.js?v=5805';
 import{prepareTeams,generateDraw,allMatches,findMatch,generateLinkedDrawSlots,syncLinkedDrawQualifiers}from'./bracket-engine-v5000.js?v=5000';
@@ -34,7 +35,7 @@ import{ensureCourtStatuses,pauseCourt,resumeCourt}from'./court-status-engine.js?
 import{ensureCourtManualQueues,assignToCourtManualQueue,moveCourtMatchFlexible,returnManualQueueItemToVenue,reorderCourtManualQueue}from'./court-manual-queue-engine.js?v=332012';
 import{reorderPrelimQueue as reorderPrelimQueueItem,movePrelimQueuedMatch,returnPrelimWait1ToQueue}from'./prelim-queue-control-engine.js?v=332012';
 import{ensurePrelimCourtStatuses,pausePrelimCourt,resumePrelimCourt}from'./prelim-court-status-engine.js?v=332012';
-import{startStateSync,getSyncSettings,saveSyncSettings,connectCloudSync,disconnectCloudSync,pushStateNow,pullStateNow,testCloudConnection,prepareCriticalCloudWrite,deleteTournamentNow,loadTournamentNow}from'./sync-engine.js?v=7215';
+import{startStateSync,getSyncSettings,saveSyncSettings,connectCloudSync,disconnectCloudSync,pushStateNow,pullStateNow,testCloudConnection,prepareCriticalCloudWrite,deleteTournamentNow,loadTournamentNow}from'./sync-engine.js?v=510129';
 import{verifyAndRepairMainFlow}from'./main-flow-integrity-engine.js?v=332012';
 import{finalizeTournamentCompletion}from'./tournament-completion-engine.js?v=332012';
 import{ensureTournamentIdentity,validateTournamentForArchive,createTournamentArchive,archiveListItem,archiveBackupPayload}from'./archive-engine.js?v=354101';
@@ -955,6 +956,7 @@ function applyAuthenticatedRole(user,role='viewer',profile=null){
   setTimeout(()=>void startRegistrationCloudSync({force:true}),80);
   if(document.body?.dataset.currentView==='entry')setTimeout(()=>{renderEntryLoginGate();renderApplicationPortal();},120);
   if(currentAuthUser&&document.body?.dataset.currentView==='my-match')setTimeout(v3252AutoMyMatch,80);
+  matchAlertAuthChanged(user);
 }
 function renderAuthStatus(){
   const name=document.getElementById('authUserName'),email=document.getElementById('authUserEmail'),out=document.getElementById('socialLogoutBtn');
@@ -964,7 +966,7 @@ function openSocialLogin(){const modal=document.getElementById('socialLoginModal
 function closeSocialLogin(){const modal=document.getElementById('socialLoginModal');if(modal)modal.hidden=true;}
 async function handleGoogleLogin(){try{await signInGoogle();closeSocialLogin();notice('구글 로그인이 완료되었습니다.','success')}catch(error){notice(error.message||'구글 로그인에 실패했습니다.','error')}}
 function handleExternalLogin(provider){try{beginExternalLogin(provider)}catch(error){notice(error.message,'error')}}
-async function handleSocialLogout(){try{await signOutSocial();notice('로그아웃했습니다.','success')}catch(error){notice(error.message||'로그아웃에 실패했습니다.','error')}}
+async function handleSocialLogout(){try{await logoutMatchAlerts(await getAuthRuntime()).catch(()=>{});}catch(_e){}try{await signOutSocial();notice('로그아웃했습니다.','success')}catch(error){notice(error.message||'로그아웃에 실패했습니다.','error')}}
 function loadAuthSettingsPanel(){const c=getAuthConfig(),ep=getExistingLoginEndpoints();setValue('authFirebaseConfigJson',c.firebaseConfigText||'기존 open-match-manager Firebase 자동 연결');setValue('authAdminEmails',c.adminEmails||'');setValue('authOperatorEmails',c.operatorEmails||'');setValue('authKakaoLoginUrl',c.kakaoLoginUrl||ep.kakaoLoginUrl);setValue('authNaverLoginUrl',c.naverLoginUrl||ep.naverLoginUrl);}
 function saveAuthSettingsPanel(){if(!requireAdmin('간편로그인 설정 저장'))return;saveAuthConfig({adminEmails:getValue('authAdminEmails','').trim(),operatorEmails:getValue('authOperatorEmails','').trim(),kakaoLoginUrl:getValue('authKakaoLoginUrl','').trim()||'/kakao/login',naverLoginUrl:getValue('authNaverLoginUrl','').trim()||'/naver/login'});notice('간편로그인과 역할 설정을 저장했습니다.','success');startAuth((u,r,e,p)=>applyAuthenticatedRole(u,r,p));}
 function adminPin(){return localStorage.getItem(ADMIN_PIN_KEY)||'2300';}
@@ -1545,7 +1547,7 @@ function queueAutoSmsEvent(kind,match,placement){
 function detectAutoSmsEvents(){
   const current=buildAutoSmsSnapshot();if(!autoSmsSnapshot){autoSmsSnapshot=current;return;}const s=state.messaging?.settings||{};const missing=[];
   const enqueue=(kind,m,p)=>{const result=queueAutoSmsEvent(kind,m,p);if(result?.noPhone&&result.teamLabel)missing.push(result.teamLabel);};
-  if(s.autoSmsApprovalEnabled===true&&canOperate()){
+  if(!matchAlertPrimaryActive(registrationContext().tournamentId)&&s.autoSmsApprovalEnabled===true&&canOperate()){
     for(const [id,p] of Object.entries(current.placements)){
       const before=autoSmsSnapshot.placements[id],m=findAnyMatchById(id);if(!m)continue;
       const moved=!before||before.court!==p.court||before.slot!==p.slot||before.position!==p.position;
@@ -1568,7 +1570,7 @@ function detectAutoSmsEvents(){
 }
 function markAutoSmsHistory(key,status,detail=''){const item=state.messaging?.smsApprovalHistory?.find(x=>x.key===key);if(item){item.status=status;item.detail=detail;item.updatedAt=new Date().toISOString();}stage51020RememberHandledSms(key,status);safePersistState('자동 문자 처리');}
 function showNextAutoSmsDialog(){
-  if(autoSmsDialogOpen||!autoSmsDialogQueue.length)return;const item=autoSmsDialogQueue.shift();const d=document.getElementById('autoSmsApprovalDialog');if(!d)return;autoSmsDialogOpen=true;d.dataset.eventKey=item.key;
+  if(autoSmsDialogOpen||!autoSmsDialogQueue.length)return;const item=autoSmsDialogQueue.shift();if(!item?.preview&&matchAlertPrimaryActive(registrationContext().tournamentId)){setTimeout(showNextAutoSmsDialog,0);return;}const d=document.getElementById('autoSmsApprovalDialog');if(!d)return;autoSmsDialogOpen=true;d.dataset.eventKey=item.key;
   const title=document.getElementById('autoSmsApprovalTitle'),target=document.getElementById('autoSmsApprovalTarget'),body=document.getElementById('autoSmsApprovalBody');
   const sendButtons=[...d.querySelectorAll('.auto-sms-actions button')].slice(0,3),skip=d.querySelector('.auto-sms-actions button:last-child');
   if(item.noPhone){
@@ -5600,10 +5602,17 @@ async function refreshNotificationManager(){
     renderNotificationStatus('Firebase pushTokens·pushNotifications와 연결되었습니다.');
   }catch(e){renderNotificationStatus('현황 조회 실패: '+(e.message||e));}
 }
-async function handleEnablePush(){try{const rt=await notificationRuntime();const key=document.getElementById('pushVapidKey')?.value?.trim()||'';saveStoredVapidKey(key);await enableMyPush(rt,{vapidKey:key,onMessage:payload=>notice((payload?.notification?.title||'230MATCH 알림')+' · '+(payload?.notification?.body||''),'success')});notice('이 기기의 경기 알림을 켰습니다.','success');refreshNotificationManager();}catch(e){notice('알림 설정 실패: '+(e.message||e),'error')}}
-async function handleDisablePush(){try{const rt=await notificationRuntime();await disableMyPush(rt);notice('이 기기의 경기 알림을 껐습니다.','success');refreshNotificationManager();}catch(e){notice('알림 해제 실패: '+(e.message||e),'error')}}
+async function handleEnablePush(){if(!await openMatchAlertCenter())renderNotificationStatus('내 경기 알림 기능을 준비 중입니다. 로그인을 확인해 주세요.');}
+async function handleDisablePush(){return handleEnablePush();}
 async function handleManualPush(){if(!requireAdmin('수동 푸시 발송'))return;try{const title=getValue('manualPushTitle','').trim(),body=getValue('manualPushBody','').trim();if(!title||!body)throw new Error('제목과 내용을 입력해 주세요.');const phones=getValue('manualPushPhones','').split(/[\s,;]+/).filter(Boolean);const clubs=getValue('manualPushClubs','').split(/[\n,;]+/).map(v=>v.trim()).filter(Boolean);const rt=await notificationRuntime();await queuePush(rt,{title,body,targetPhones:phones,targetClubs:clubs,tid:state.tournament?.name||'',div:state.tournament?.division||''});notice('푸시 발송 대기열에 등록했습니다.','success');refreshNotificationManager();}catch(e){notice('푸시 등록 실패: '+(e.message||e),'error')}}
-function bindNotificationCenter(){document.getElementById('enablePushBtn')?.addEventListener('click',handleEnablePush);document.getElementById('disablePushBtn')?.addEventListener('click',handleDisablePush);document.getElementById('refreshPushManagerBtn')?.addEventListener('click',refreshNotificationManager);document.getElementById('sendManualPushBtn')?.addEventListener('click',handleManualPush);document.getElementById('savePushVapidBtn')?.addEventListener('click',()=>{saveStoredVapidKey(getValue('pushVapidKey','').trim());notice('VAPID Key를 이 브라우저에 저장했습니다.','success')});}
+function bindNotificationCenter(){
+  const enable=document.getElementById('enablePushBtn'),disable=document.getElementById('disablePushBtn');
+  if(enable)enable.textContent='내 기기 알림 설정';
+  if(disable)disable.hidden=true;
+  const oldKey=document.getElementById('pushVapidKey'),oldSave=document.getElementById('savePushVapidBtn');
+  if(oldKey){oldKey.hidden=true;oldKey.closest('label')?.setAttribute('hidden','');}
+  if(oldSave)oldSave.hidden=true;
+  enable?.addEventListener('click',handleEnablePush);document.getElementById('disablePushBtn')?.addEventListener('click',handleDisablePush);document.getElementById('refreshPushManagerBtn')?.addEventListener('click',refreshNotificationManager);document.getElementById('sendManualPushBtn')?.addEventListener('click',handleManualPush);document.getElementById('savePushVapidBtn')?.addEventListener('click',()=>{saveStoredVapidKey(getValue('pushVapidKey','').trim());notice('VAPID Key를 이 브라우저에 저장했습니다.','success')});}
 
 function portalEscape(value){return String(value??'').replace(/[&<>"']/g,ch=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[ch]));}
 function portalTeam(value){return value?teamText(value):'-';}
@@ -6847,7 +6856,7 @@ async function submitPublicApplication(){
   const autoStatus=simpleRegistrationAutoStatus();const createdAt=new Date().toISOString();
   const paymentChoice=document.querySelector('input[name="entryPaymentChoice"]:checked')?.value==='paid'?'paid':'unpaid';
   const item={id:crypto.randomUUID(),code:applicationCode(),...common,status:autoStatus,paid:false,paymentStatus:paymentChoice==='paid'?'checking':'unpaid',paymentNoticeRequestedAt:paymentChoice==='paid'?createdAt:'',createdAt,approvedAt:autoStatus==='approved'?createdAt:'',adminMemo:autoStatus==='reserve'?'정원 초과로 후보팀에 자동 등록되었습니다.':'참가 신청이 접수되었습니다.'};
-  try{const saved=await saveRegistrationCloud(item);Object.assign(item,saved);}catch(error){notice(`참가 신청 저장 실패: ${error?.message||error}`,'error');return;}if(!(state.portal.applications||[]).some(a=>a.id===item.id))state.portal.applications.unshift(item);try{syncCurrentDivisionRuntime();safePersistState('참가 신청 접수');}catch(_e){}renderApplicationPortal();clearEntryApplicationForm();
+  try{const saved=await saveRegistrationCloud(item);Object.assign(item,saved);void getAuthRuntime().then(rt=>matchAlertSavedRegistration(rt,saved.id)).then(recorded=>{if(!recorded&&!canOperate()&&!matchAlertPrimaryActive(saved.tournamentId))setTimeout(()=>void notifyAdminNewRegistrationAligo(item),180);}).catch(()=>{});}catch(error){notice(`참가 신청 저장 실패: ${error?.message||error}`,'error');return;}if(!(state.portal.applications||[]).some(a=>a.id===item.id))state.portal.applications.unshift(item);try{syncCurrentDivisionRuntime();safePersistState('참가 신청 접수');}catch(_e){}renderApplicationPortal();clearEntryApplicationForm();
   const receipt=document.getElementById('entryApplicationReceipt');if(receipt){receipt.hidden=false;{
     const guide=entrySelectedPaymentGuide(),payAccount=[guide?.bank,guide?.account].filter(Boolean).join(' '),payFee=guide?.fee||'';
     receipt.innerHTML=`<strong>${item.status==='reserve'?'후보팀으로 접수되었습니다.':'참가 신청이 접수되었습니다.'}</strong><span>${item.status==='reserve'?`후보 ${simpleRegistrationReserveOrder(item)}번 · 취소팀 발생 시 순서대로 개별 연락드립니다.`:item.paymentStatus==='checking'?'입금 확인 요청 상태입니다. 관리자 확인 후 입금완료로 표시됩니다.':'입금 확인 후 입금완료로 표시됩니다.'}</span>${item.status==='reserve'?'<span><b>후보팀은 참가비를 입금하지 마세요.</b> 정상 참가팀 승격 후 문자로 안내드립니다.</span>':(payAccount||payFee?`<span>참가비 ${portalEscape(payFee||'미설정')} · ${portalEscape(payAccount||'계좌 미설정')}</span>`:'')}`;
@@ -6855,7 +6864,6 @@ async function submitPublicApplication(){
   notice(item.status==='reserve'?`정원 초과로 후보 ${simpleRegistrationReserveOrder(item)}번에 자동 등록되었습니다.`:(item.paymentStatus==='checking'?'참가 신청이 접수되었습니다. 입금 확인 요청도 함께 표시됩니다.':'참가 신청이 접수되었습니다. 입금 확인만 남았습니다.'),'success');
   if(item.status==='reserve')setTimeout(()=>stage51014ShowReserveRegistrationPopup(item),80);
   entryFormManualExpanded=false;entryFormUserOpened=false;renderEntryFormCollapseState();
-  if(!canOperate())setTimeout(()=>void notifyAdminNewRegistrationAligo(item),180);
   }catch(error){
     console.error('[230MATCH] 참가 신청 처리 오류',error);
     notice(`참가 신청 처리 중 오류가 발생했습니다: ${error?.message||error}`,'error');
@@ -10451,6 +10459,7 @@ function navigatePortalView(name,{pushHistory=false,replaceHistory=false,focus=t
   document.querySelectorAll('.tab[data-view]').forEach(tab=>tab.classList.toggle('active',tab.dataset.view===target));
   document.querySelectorAll('.mobile-nav-button[data-mobile-view]').forEach(btn=>btn.classList.toggle('active',btn.dataset.mobileView===target));
   document.body.dataset.currentView=target;
+  matchAlertViewChanged();
   if(typeof window.__update230MatchMatchdayQuickBar==='function')setTimeout(window.__update230MatchMatchdayQuickBar,0);
 
   // 5.7.0 안정화: operation 화면의 하위 모드는 라우터 한 곳에서만 확정한다.
@@ -10860,6 +10869,11 @@ document.getElementById('kakaoSocialLoginBtn')?.addEventListener('click',()=>han
 document.getElementById('naverSocialLoginBtn')?.addEventListener('click',()=>handleExternalLogin('naver'));
 document.getElementById('socialLogoutBtn')?.addEventListener('click',handleSocialLogout);
 document.getElementById('saveAuthSettingsBtn')?.addEventListener('click',saveAuthSettingsPanel);
+setupMatchAlerts({getRuntime:getAuthRuntime,context:()=>{
+  const ctx=registrationContext();
+  const teams=canOperate()?registrationAdminRowsByDivision().filter(row=>String(row.divisionId)===ctx.divisionId&&!row.trashed&&!row.deletedToTrash).map(({id,teamName})=>({id,teamName})):[];
+  return {tid:ctx.tournamentId,div:ctx.divisionId,canOperate:canOperate(),teams};
+}});
 loadAuthSettingsPanel();renderAuthStatus();startAuth((user,role,error,profile)=>{if(error)notice('간편로그인 연결 오류: '+(error.message||error),'error');applyAuthenticatedRole(user,role,profile);renderNotificationStatus();});
 
 prepareRecoveryStorage().then(async()=>{
@@ -13706,7 +13720,7 @@ function stage51022RestoreMainDraft({quiet=false}={}){
     const current=buildAutoSmsSnapshot();
     if(!autoSmsSnapshot){autoSmsSnapshot=current;setRuntime('문자 감지 기준점을 저장했습니다.');renderStatus();return;}
     const s=state.messaging?.settings||{};
-    if(s.autoSmsApprovalEnabled!==true||!canOperate()){autoSmsSnapshot=current;renderStatus();return;}
+    if(matchAlertPrimaryActive(registrationContext().tournamentId)||s.autoSmsApprovalEnabled!==true||!canOperate()){autoSmsSnapshot=current;renderStatus();return;}
     const events=[];
     const transitionBatchToken=`${Date.now()}-${Math.random().toString(36).slice(2,7)}`;
     for(const [id,p] of Object.entries(current.placements)){
@@ -23827,6 +23841,7 @@ console.log('[230MATCH] 5.10.84 ready · same-origin notice image attachment dow
   }
   async function sleep85(ms){return new Promise(r=>setTimeout(r,ms));}
   async function sendAutoAligo85(item){
+    if(matchAlertPrimaryActive(registrationContext().tournamentId))return false;
     const {key,kind,matchId,placement,recipients}=item;
     const body=smsStripAffiliations(item.body||autoSmsBody(kind,item.match,placement));
     upsertHistory85(key,{kind,matchId,status:'auto-sending',recipients:recipients.map(r=>({name:r.name,phone:r.phone})),body,detail:'알리고 자동발송 시작'});
@@ -23853,6 +23868,7 @@ console.log('[230MATCH] 5.10.84 ready · same-origin notice image attachment dow
 
   const oldQueue85=queueAutoSmsEvent;
   queueAutoSmsEvent=function stage51085QueueAutoSmsEvent(kind,match,placement){
+    if(matchAlertPrimaryActive(registrationContext().tournamentId))return{queued:false,disabled:true};
     const s=settings85();
     if(s.smsAutomationPaused||s.smsAutomationMode==='manual')return{queued:false,disabled:true};
     if(s.smsAutomationMode!=='auto')return oldQueue85(kind,match,placement);

@@ -2,7 +2,7 @@ try {
   await import('./development-guard.js');
   const { requireEmulators } = await import('./environment.js');
   await requireEmulators();
-  await import('./app.js?v=510128');
+  await import('./app.js?v=510129');
 } catch (error) {
   document.body.replaceChildren();
   const message = document.createElement('p');

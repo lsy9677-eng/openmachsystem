@@ -17,7 +17,7 @@ export async function runAlertSweep(env, {now=Date.now(),drain=drainMatchAlerts}
   // Share a bounded provider-attempt budget across tournaments and process the oldest work first.
   let budget=24, processed=0, errors=0, tournaments=0;
   for(const {tournament_id:tid} of results){
-    if(budget<=0)break;
+    if(budget<4)break; // A single user can have up to four device subscriptions.
     if(typeof tid!=='string'||!/^[A-Za-z0-9_-]{1,160}$/.test(tid))continue;
     const allowance=Math.min(budget,12);
     tournaments++;

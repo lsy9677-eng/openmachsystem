@@ -20,3 +20,10 @@ test('unsuccessful work reserves its budget and allows another tournament',async
  const r=await runAlertSweep(setup(['first','second','third']),{now:99,drain:async()=>{if(++calls===1)throw Error('provider');return{attempts:12,processed:3}}});
  assert.deepEqual(r,{tournaments:2,processed:3,attempts:24,errors:1});
 });
+
+test('drain does not start a new tournament below its four-device floor',async()=>{
+ let calls=0;
+ const r=await runAlertSweep(setup(['first','second','third']),{now:99,drain:async()=>{calls++;return{attempts:11,processed:3}}});
+ assert.equal(calls,2);
+ assert.equal(r.attempts,22);
+});
