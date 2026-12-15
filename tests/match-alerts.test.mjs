@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { captureMatchAlertState, matchAlertEvents, privateRecipients } from '../functions/_lib/match-alert-model.js';
-import { onRequest } from '../functions/api/match-alerts.js';
+import { onRequest, canManageAlertScope } from '../functions/api/match-alerts.js';
 
 const row = (match={}) => ({id:'m1',teamA:{id:'t1'},teamB:{id:'t2'},status:'ready',...match});
 function fixture(){
@@ -41,4 +41,19 @@ test('local, missing bindings and no auth cannot run push/read private data',asy
   assert.deepEqual(await (await send('https://tennis230.pages.dev',{})).json(),{available:false});
   assert.equal((await send('https://tennis230.pages.dev')).status,401);
   assert.equal((await send('https://tennis230.pages.dev',env,{origin:'https://example.test'})).status,403);
+});
+
+test('scoped operator writes are limited to a valid tournament and division grant',()=>{
+  const g={uid:'naver:staff',status:'active',tournamentId:'tid',scope:'division',divisionId:'division1',permissions:['messaging']};
+  const w={operatorAccess:{grants:[g]},multiDivision:{divisions:[{id:'division1'}, {id:'division2'}]}};
+  assert.equal(canManageAlertScope(w,g.uid,'tid','division1','link'),true);
+  assert.equal(canManageAlertScope(w,g.uid,'tid','division2','link'),false);
+  assert.equal(canManageAlertScope(w,g.uid,'tid','division1','configure'),false);
+  assert.equal(canManageAlertScope(w,g.uid,'another','division1','observe'),false);
+  assert.equal(canManageAlertScope(w,g.uid,'tid','division1','changed'),true);
+  g.expiresAt='2020-01-01';
+  assert.equal(canManageAlertScope(w,g.uid,'tid','division1','changed'),false);
+  delete g.expiresAt;g.scope='tournament';
+  assert.equal(canManageAlertScope(w,g.uid,'tid','division1','configure'),true);
+  g.permissions=[];assert.equal(canManageAlertScope(w,g.uid,'tid','division1','link'),false);
 });
