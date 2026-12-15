@@ -6,7 +6,7 @@
     "dev": "node tools/dev-server.mjs",
     "dev:pages": "node tools/pages-local.mjs",
     "emulators": "node tools/run-emulators.mjs",
-    "test": "node --test tests/environment.test.mjs tests/production.test.mjs",
+    "test": "node --test tests/environment.test.mjs tests/production.test.mjs tests/service-worker-private-api.test.mjs",
     "test:pages": "node tools/test-pages.mjs",
     "test:e2e": "playwright test",
     "test:e2e:pages": "playwright test --config playwright.pages.config.mjs",
