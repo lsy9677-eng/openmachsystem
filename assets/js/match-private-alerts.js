@@ -12,7 +12,7 @@ async function ask(runtime,action,body={}){
   const user=runtime?.auth?.currentUser;if(!user)throw new Error('먼저 로그인해 주세요.');
   const response=await fetch(URL,{signal:AbortSignal.timeout(20_000),method:'POST',headers:{'content-type':'application/json',authorization:'Bearer '+await user.getIdToken()},body:JSON.stringify({action,...body}),credentials:'same-origin'});
   const data=await response.json().catch(()=>({}));
-  if(!response.ok)throw new Error(data.error||'알림을 불러오지 못했습니다.');
+  if(!response.ok)throw Object.assign(new Error(data.error||'알림을 불러오지 못했습니다.'),{status:response.status});
   return data;
 }
 function getMessaging(runtime){return messagingApi.getMessaging(runtime.api.getApp('230match-auth-open-match-manager'));}
@@ -24,10 +24,10 @@ async function bindForeground(runtime){
   if(!(await messagingApi.isSupported()))return;
   foregroundOff=messagingApi.onMessage(getMessaging(runtime),()=>{void refresh(false);});
 }
-async function enable(runtime,vapidKey){
+async function enable(runtime,vapidKey,permissionRequest){
   if(!canPush())throw new Error('이 기기에서는 푸시를 지원하지 않습니다. 알림함은 계속 이용할 수 있어요.');
   if(!vapidKey)throw new Error('대회 앱의 기기 알림 설정이 아직 준비되지 않았습니다.');
-  if(Notification.permission!=='granted'&&await Notification.requestPermission()!=='granted') throw new Error('기기 알림 권한을 허용해 주세요. 허용하지 않아도 앱 알림함은 사용할 수 있어요.');
+  if(Notification.permission!=='granted'&&await permissionRequest!=='granted') throw new Error('기기 알림 권한을 허용해 주세요. 허용하지 않아도 앱 알림함은 사용할 수 있어요.');
   messagingApi ||= await import(MSG_URL);
   if(!(await messagingApi.isSupported())) throw new Error('이 브라우저에서 푸시를 사용할 수 없습니다.');
   const worker=await navigator.serviceWorker.register('/match-alerts-push-sw.js',{scope:SCOPE});
@@ -112,10 +112,12 @@ function mount(){
   copy.addEventListener('click',async()=>{try{if(!currentUid)throw new Error('먼저 로그인해 주세요.');await navigator.clipboard.writeText(currentUid);status.textContent='로그인 계정 ID를 복사했어요.';}catch(error){status.textContent=error.message||'계정 ID를 복사하지 못했습니다.'; }});
   device.addEventListener('click',async()=>{
     device.disabled=true;
+    // Request before a network await so Android/iOS still sees the real user gesture.
+    const permissionRequest=canPush()&&contextFor?.vapidKey&&cache()?.uid!==currentUid&&Notification.permission!=='granted'?Notification.requestPermission().catch(()=> 'denied'):null;
     try{
       const rt=await hooks.getRuntime();
       if(cache()?.uid===rt.auth.currentUser.uid){await disable(rt);status.textContent='이 기기 알림을 껐어요. 앱 알림함은 계속 이용할 수 있습니다.';}
-      else {await enable(rt,contextFor?.vapidKey);status.textContent='이 기기 알림을 켰어요.';}
+      else {await enable(rt,contextFor?.vapidKey,permissionRequest);status.textContent='이 기기 알림을 켰어요.';}
       reflectDevice();
     }catch(e){status.textContent=e.message;}finally{device.disabled=false;}
   });
@@ -174,6 +176,7 @@ async function refresh(includeStatus){
     if(!uid){ui?.dialog.close();if(ui){ui.button.hidden=true;ui.list.replaceChildren();}return;}
     currentUid=uid;
     const current=hooks.context();
+    attemptedRoute=current.tid+'|'+current.div;
     const all=await Promise.all([ask(rt,'inbox'),includeStatus?ask(rt,'status',{tid:current.tid,div:current.div,tryManage:current.canOperate===true}):Promise.resolve(contextFor)]);
     if(run!==logoutGeneration||rt.auth.currentUser?.uid!==uid)return;
     available=all[0]?.available===true;
@@ -202,7 +205,15 @@ export function setupMatchAlerts(config){
     window.addEventListener('hashchange',()=>{if(currentUid)void refresh(true);});
   }
 }
+let attemptedRoute='';
+export function matchAlertViewChanged(){
+  if(!hooks||isDevelopment||!currentUid)return;
+  const ctx=hooks.context(), key=ctx.tid+'|'+ctx.div;
+  if(key===attemptedRoute)return;
+  attemptedRoute=key;void refresh(true);
+}
 export function matchAlertAuthChanged(user){
+  attemptedRoute='';
   if(!hooks||isDevelopment)return;
   logoutGeneration++;
   if(foregroundOff){foregroundOff();foregroundOff=null;}
@@ -218,14 +229,24 @@ export async function openMatchAlertCenter(){
 }
 export function matchAlertPrimaryActive(tid){return isTournamentMatchAlertsActive(tid);}
 export function isTournamentMatchAlertsActive(tid){return available&&contextFor?.tid===tid&&contextFor.enabled===true;}
-export function matchAlertSavedTournament(runtime,tid,div){
+export function matchAlertSavedTournament(runtime,tid,div,attempt=0){
   if(isDevelopment||!runtime?.auth?.currentUser||!tid)return;
   if(changedQueued?.tid===tid){changedQueued.retry=true;return;}
-  const batch={tid,retry:false};changedQueued=batch;
+  const batch={tid,retry:false,retryConflict:false};changedQueued=batch;
   // Trigger only after successful canonical Firestore write; no listener/poll runs on public spectators.
-  void ask(runtime,'changed',{tid,div}).catch(()=>{}).finally(()=>{if(changedQueued===batch)changedQueued=false;
-    if(batch.retry)setTimeout(()=>matchAlertSavedTournament(runtime,tid,div),500);});
+  void ask(runtime,'changed',{tid,div}).catch(error=>{batch.retryConflict=error?.status===409&&attempt<2;}).finally(()=>{
+    if(changedQueued===batch)changedQueued=false;
+    if(batch.retry||batch.retryConflict)setTimeout(()=>matchAlertSavedTournament(runtime,tid,div,batch.retry?0:attempt+1),500);
+  });
 }
-export function matchAlertSavedRegistration(runtime,registrationId){
-  if(!isDevelopment&&runtime?.auth?.currentUser&&registrationId)void ask(runtime,'registration',{registrationId}).then(()=>refresh(false)).catch(()=>{});
+export async function matchAlertSavedRegistration(runtime,registrationId){
+  if(isDevelopment||!runtime?.auth?.currentUser||!registrationId)return false;
+  try{
+    const outcome=await ask(runtime,'registration',{registrationId});
+    if(outcome.available&&outcome.recorded){
+      void refresh(false);
+      return true; // Durable inbox write confirmed, not handset delivery.
+    }
+  }catch{}
+  return false;
 }
