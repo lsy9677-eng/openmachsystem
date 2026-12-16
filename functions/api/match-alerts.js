@@ -313,6 +313,8 @@ async function sendDeviceTest(env,db,uid,token){
       const detail=await response.json().catch(()=>null);
       if(detail?.error?.details?.some(x=>x.errorCode==='UNREGISTERED')){
         await get(db,'DELETE FROM match_alert_devices WHERE token=? AND uid=?',token,uid).run();
+        // FCM explicitly rejected this token, so allow an immediate retry with a renewed device.
+        await get(db,'UPDATE match_alert_preferences SET last_test_at=0 WHERE uid=? AND last_test_at=?',uid,now).run();
         throw fail(409,'이 기기의 연결이 만료됐어요. 알림을 다시 연결해 주세요.');
       }
     }

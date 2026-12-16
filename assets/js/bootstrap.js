@@ -2,7 +2,7 @@ try {
   await import('./development-guard.js');
   const { requireEmulators } = await import('./environment.js');
   await requireEmulators();
-  await import('./app.js?v=510129');
+  await import('./app.js?v=510132');
   try {
     const { mountCompactAdminNav } = await import('./admin-compact-nav.js?v=510130');
     mountCompactAdminNav();

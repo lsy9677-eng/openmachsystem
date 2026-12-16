@@ -1,6 +1,6 @@
 import{scoreReportScope,scoreReportScopeKey,reportPhase,scoreMatchGeneration,matchingReport,playerScoreRequest}from'./player-score-reports.js?v=20261215';
 import { isDevelopment, mockAction, openSmsComposer } from './environment.js';
-import { setupMatchAlerts, matchAlertAuthChanged, logoutMatchAlerts, matchAlertSavedRegistration, openMatchAlertCenter, matchAlertPrimaryActive, matchAlertViewChanged } from './match-private-alerts.js?v=510129';
+import { setupMatchAlerts, matchAlertAuthChanged, logoutMatchAlerts, matchAlertSavedRegistration, openMatchAlertCenter, matchAlertPrimaryActive, matchAlertViewChanged } from './match-private-alerts.js?v=510132';
 import{getAuthConfig,saveAuthConfig,startAuth,signInGoogle,signOutSocial,beginExternalLogin,getExistingLoginEndpoints,signInEmail,registerEmail,sendPasswordReset,linkEmailPassword,authProviderIds,getAuthRuntime}from'./auth-engine.js?v=510127';
 import{uploadManagedImage,deleteManagedImage,managedImageUrl}from'./storage-image-engine.js?v=7133';
 import{notificationSupport,getStoredVapidKey,saveStoredVapidKey,queuePush,listPushJobs,listPushTokens}from'./notification-engine.js?v=332012';

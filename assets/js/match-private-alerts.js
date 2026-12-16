@@ -4,7 +4,19 @@ const SCOPE='/match-alerts-push/';
 const STORAGE='230match-private-alert-device-v1';
 const MSG_URL='https://www.gstatic.com/firebasejs/10.12.0/firebase-messaging.js';
 let messagingApi, foregroundOff, currentUid='', hooks=null, contextFor=null, ui=null, available=false, changedQueued=false;
-let logoutGeneration=0,lastTestReceipt=0;
+let logoutGeneration=0,lastTestReceipt=0,lastShownTestTag='',testTimer;
+async function showForegroundTest(tag, isCurrent) {
+  if(document.hidden||tag===lastShownTestTag)return;
+  lastShownTestTag=tag;
+  const worker=await navigator.serviceWorker.getRegistration(SCOPE);
+  if(!isCurrent()||Notification.permission!=='granted')return;
+  if(!worker||new URL(worker.scope).pathname!==SCOPE)throw new Error('알림 연결이 준비되지 않았습니다.');
+  await worker.showNotification('230MATCH 테스트 알림',{
+    body:'이 기기에 보낸 테스트 알림입니다.',
+    icon:'/icon-192.png',badge:'/icon-192.png',tag,renotify:false,
+    data:{path:'/?matchAlert=1'}
+  });
+}
 const ALERT_KINDS=[['registration','접수 완료'],['wait','코트 대기 순번'],['court','코트 배정·변경'],['start','시합 시작'],['finish','시합 종료']];
 const cache=()=>{try{return JSON.parse(localStorage.getItem(STORAGE)||'null')}catch{return null;}};
 const save=x=>{try{x?localStorage.setItem(STORAGE,JSON.stringify(x)):localStorage.removeItem(STORAGE)}catch{}};
@@ -28,8 +40,14 @@ async function bindForeground(runtime){
   foregroundOff=messagingApi.onMessage(getMessaging(runtime),payload=>{
     if(runtime.auth.currentUser?.uid!==uid)return;
     if(payload?.data?.kind==='test'&&String(payload.data.tag||'').startsWith('230match-test-')){
-      lastTestReceipt=Date.now();
+      const generation=logoutGeneration;
+      const isCurrent=()=>logoutGeneration===generation&&runtime.auth.currentUser?.uid===uid&&cache()?.uid===uid;
+      if(!isCurrent())return;
+      lastTestReceipt=Date.now();clearTimeout(testTimer);
       if(ui)ui.testInfo.textContent='이 기기에서 테스트 알림을 받았어요.';
+      void showForegroundTest(payload.data.tag,isCurrent).catch(()=>{
+        if(isCurrent()&&ui)ui.testInfo.textContent='테스트는 도착했지만 휴대폰 알림창에 띄우지 못했어요. 휴대폰의 앱 알림 권한을 확인해 주세요.';
+      });
       return;
     }
     void refresh(false);
@@ -70,7 +88,7 @@ async function disable(runtime,{logout=false}={}){
   if(!unlinked&&!deleted&&!logout)throw new Error('기기의 알림 연결을 끄지 못했어요. 다시 시도해 주세요.');
 }
 export async function logoutMatchAlerts(runtime){
-  logoutGeneration++;lastTestReceipt=0;currentUid='';available=false;
+  logoutGeneration++;clearTimeout(testTimer);lastTestReceipt=0;lastShownTestTag='';currentUid='';available=false;
   if(ui){ui.button.hidden=true;ui.dialog.close();ui.list.replaceChildren();}
   // Even a disconnected server must not trap the user in the login session.
   await Promise.race([disable(runtime,{logout:true}),new Promise(resolve=>setTimeout(resolve,3200))]);
@@ -193,16 +211,14 @@ function mount(){
   test.addEventListener('click',async()=>{
     if(!contextFor?.testAvailable||test.dataset.busy==='1')return;
     const generation=logoutGeneration, begun=Date.now();
-    test.dataset.busy='1';reflectDevice();
+    clearTimeout(testTimer);test.dataset.busy='1';reflectDevice();
     const permissionRequest=canPush()&&Notification.permission!=='granted'?Notification.requestPermission().catch(()=> 'denied'):null;
     testInfo.textContent='현재 기기의 테스트 알림을 준비 중이에요.';
     try{
       const rt=await hooks.getRuntime();
       const uid=rt.auth.currentUser?.uid;
       if(!uid||generation!==logoutGeneration)return;
-      if(cache()?.uid!==uid||Notification.permission!=='granted'){
-        await enable(rt,contextFor?.vapidKey,permissionRequest);
-      }
+      await enable(rt,contextFor?.vapidKey,permissionRequest);
       const stored=cache();
       if(generation!==logoutGeneration||stored?.uid!==uid||!stored.token)return;
       await bindForeground(rt);
@@ -211,13 +227,22 @@ function mount(){
       try{result=await ask(rt,'test-device',{token:stored.token});}
       catch(e){
         if(e.status!==409||generation!==logoutGeneration)throw e;
+        // A previously cached token might still be returned by the SDK. Replace it once.
+        await messagingApi.deleteToken(getMessaging(rt));
+        if(generation!==logoutGeneration||rt.auth.currentUser?.uid!==uid)return;
         await enable(rt,contextFor?.vapidKey,null);
         if(generation!==logoutGeneration||cache()?.uid!==uid) return;
         result=await ask(rt,'test-device',{token:cache().token});
       }
       if(generation!==logoutGeneration)return;
       if(!result.accepted)throw new Error('기기 테스트 알림을 접수하지 못했습니다.');
-      if(lastTestReceipt<begun)testInfo.textContent='푸시 서버가 발송 요청을 접수했어요. 알림창이나 이 화면에서 수신을 확인해 주세요.';
+      if(lastTestReceipt<begun){
+        testInfo.textContent='발송 요청은 접수됐어요. 휴대폰 수신을 확인하는 중입니다.';
+        testTimer=setTimeout(()=>{
+          if(generation===logoutGeneration&&lastTestReceipt<begun&&!document.hidden)
+            testInfo.textContent='이 화면에서 수신을 확인하지 못했어요. 휴대폰 알림창과 앱 알림 권한을 확인해 주세요.';
+        },12000);
+      }
     }catch(e){if(generation===logoutGeneration&&lastTestReceipt<begun)testInfo.textContent=e.message;}
     finally{delete test.dataset.busy;reflectDevice();}
   });
@@ -324,7 +349,7 @@ export function matchAlertViewChanged(){
 export function matchAlertAuthChanged(user){
   attemptedRoute='';
   if(!hooks||isDevelopment)return;
-  logoutGeneration++;
+  logoutGeneration++;clearTimeout(testTimer);
   if(foregroundOff){foregroundOff();foregroundOff=null;}
   available=false;contextFor=null;
   if(!user||currentUid!==user.uid){currentUid=user?.uid||'';lastTestReceipt=0;if(ui){ui.button.hidden=true;ui.dialog.close();ui.list.replaceChildren();ui.testInfo.textContent='';ui.prefInfo.textContent='';ui.renderPrefs(null,true);}}

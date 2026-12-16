@@ -158,6 +158,7 @@ test('globally off: own account choices and own-device test work without enablin
   const env={MATCH_ALERTS_ENABLED:'false',MATCH_ALERTS_VAPID_KEY:'mock-key',MATCH_PRIVATE_DB:db,FIREBASE_PROJECT_ID:'open-match-manager',MATCH_FIREBASE_WEB_API_KEY:'test',MATCH_ALERT_FIREBASE_CLIENT_EMAIL:'test-settings@example.test',FIREBASE_PRIVATE_KEY:privateKey};
   const aliceToken='alice-own-simulated-device-token'.padEnd(55,'0');
   const bobToken='bob-own-simulated-device-token'.padEnd(55,'0');
+  const renewedBobToken='bob-renewed-simulated-device-token'.padEnd(55,'0');
   const sent=[];
   t.mock.method(globalThis,'fetch',async(url,options)=>{
     if(url==='https://oauth2.googleapis.com/token')return Response.json({access_token:'fake'});
@@ -167,7 +168,10 @@ test('globally off: own account choices and own-device test work without enablin
     }
     assert.match(url,/^https:\/\/fcm\.googleapis\.com\//);
     assert.equal(options.redirect,'manual');
-    sent.push(JSON.parse(options.body).message);
+    const message=JSON.parse(options.body).message;
+    sent.push(message);
+    if(message.token===bobToken)
+      return Response.json({error:{details:[{errorCode:'UNREGISTERED'}]}},{status:404});
     return Response.json({name:'synthetic-confirmation'});
   });
   const call=async(action,body={},uid='alice')=>{
@@ -197,8 +201,36 @@ test('globally off: own account choices and own-device test work without enablin
   assert.equal(sent[0].notification,undefined);
   assert.equal(sent[0].data.kind,'test');
   assert.match(sent[0].data.tag,/^230match-test-/);
+  assert.equal((await call('test-device',{token:bobToken},'bob')).status,409);
+  assert.equal((await call('enable-device',{token:renewedBobToken},'bob')).ok,true);
+  assert.equal((await call('test-device',{token:renewedBobToken},'bob')).accepted,true);
+  assert.equal((await call('test-device',{token:renewedBobToken},'bob')).status,429);
   assert.equal((await call('configure',{enabled:true})).skipped,true);
   assert.equal((await call('registration',{registrationId:'fixture'})).skipped,true);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM match_alert_inbox').get().n,0);
   assert.equal(sqlite.prepare('SELECT COUNT(*) AS n FROM match_alert_state').get().n,0);
+});
+
+test('foreground test displays on the dedicated worker and does not spoof a received push',async()=>{
+  const {readFileSync}=await import('node:fs');
+  const {runInNewContext}=await import('node:vm');
+  const src=readFileSync(new URL('../assets/js/match-private-alerts.js',import.meta.url),'utf8');
+  const code=src.slice(src.indexOf('async function showForegroundTest'),src.indexOf('const ALERT_KINDS'));
+  const shown=[], document={hidden:false};
+  const getRegistration=async scope=>{
+    assert.equal(scope,'/match-alerts-push/');
+    return {scope:'https://tennis230.pages.dev'+scope,showNotification:async (...a)=>shown.push(a)};
+  };
+  const show=runInNewContext("const SCOPE='/match-alerts-push/';let lastShownTestTag='';"+code+';showForegroundTest',{
+    document,URL,Notification:{permission:'granted'},navigator:{serviceWorker:{getRegistration}}
+  });
+  await show('230match-test-a',()=>true);
+  await show('230match-test-a',()=>true);
+  await show('230match-test-b',()=>false);
+  document.hidden=true;
+  await show('230match-test-c',()=>true);
+  assert.equal(shown.length,1);
+  assert.equal(shown[0][0],'230MATCH 테스트 알림');
+  assert.equal(shown[0][1].tag,'230match-test-a');
+  assert.equal(shown[0][1].data.path,'/?matchAlert=1');
 });
